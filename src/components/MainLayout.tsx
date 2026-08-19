@@ -14,6 +14,8 @@ export const MainLayout = () => {
   const [whatsappNumber, setWhatsappNumber] = useState('01837639776');
   const [youtubeUrl, setYoutubeUrl] = useState('https://www.youtube.com/@dulhan-bd');
   const [facebookUrl, setFacebookUrl] = useState('https://www.facebook.com/dulhanbd');
+  const [headerLogo, setHeaderLogo] = useState('');
+  const [footerLogo, setFooterLogo] = useState('');
 
   useEffect(() => {
     const fetchSiteSettings = async () => {
@@ -25,6 +27,8 @@ export const MainLayout = () => {
           if (data.whatsappNumber) setWhatsappNumber(data.whatsappNumber);
           if (data.youtubeUrl) setYoutubeUrl(data.youtubeUrl);
           if (data.facebookUrl) setFacebookUrl(data.facebookUrl);
+          if (data.headerLogo) setHeaderLogo(data.headerLogo);
+          if (data.footerLogo) setFooterLogo(data.footerLogo);
         }
       } catch (e) {
         console.error('Error fetching site settings in MainLayout:', e);
@@ -52,7 +56,7 @@ export const MainLayout = () => {
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2 group py-1">
             <img 
-              src="/logo-header.png" 
+              src={headerLogo || "/logo-header.png"} 
               onError={(e) => {
                 const target = e.currentTarget;
                 target.onerror = null;
@@ -162,7 +166,7 @@ export const MainLayout = () => {
         <div className="max-w-7xl mx-auto text-center">
           <Link to="/" className="inline-block group mb-4">
             <img 
-              src="/logo-footer.png" 
+              src={footerLogo || "/logo-footer.png"} 
               onError={(e) => {
                 const target = e.currentTarget;
                 target.onerror = null;

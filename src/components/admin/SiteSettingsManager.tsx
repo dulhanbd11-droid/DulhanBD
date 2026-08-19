@@ -12,6 +12,8 @@ export default function SiteSettingsManager() {
     whatsappNumber: '01837639776',
     facebookUrl: 'https://www.facebook.com/dulhanbd',
     youtubeUrl: 'https://www.youtube.com/@dulhan-bd',
+    headerLogo: '',
+    footerLogo: '',
     pixelId: '',
     gtmId: '',
     capiToken: '',
@@ -49,6 +51,8 @@ export default function SiteSettingsManager() {
     try {
       const payload = {
         ...formData,
+        headerLogo: formData.headerLogo ? formatImageUrl(formData.headerLogo.trim()) : '',
+        footerLogo: formData.footerLogo ? formatImageUrl(formData.footerLogo.trim()) : '',
         ogImage: formData.ogImage ? formatImageUrl(formData.ogImage.trim()) : ''
       };
       await setDoc(doc(db, 'settings', 'site_settings'), payload);
@@ -73,6 +77,30 @@ export default function SiteSettingsManager() {
       )}
 
       <form onSubmit={handleSave} className="space-y-6 max-w-2xl">
+        {/* Logo & Branding */}
+        <div className="bg-gray-50 p-4 rounded-xl border border-gray-200">
+          <h3 className="font-bold text-lg mb-2 text-brand">লোগো ও ব্র্যান্ডিং (Logo & Branding)</h3>
+          <p className="text-xs text-gray-500 mb-4">
+            গুগল ড্রাইভ লিংক, ইমেজ লিংক দিন অথবা সরাসরি কম্পিউটার/মোবাইল থেকে ফাইল আপলোড করুন। খালি রাখলে ডিফল্ট লোগো প্রদর্শিত হবে।
+          </p>
+          
+          <div className="space-y-5">
+            <ImageUploader
+              value={formData.headerLogo || ''}
+              onChange={url => setFormData({...formData, headerLogo: url})}
+              label="১. হেডার লোগো (Header Logo - ওয়েবসাইটের ওপরে প্রদর্শিত হবে)"
+              placeholder="হেডার লোগোর ড্রাইভ/ইমেজ লিংক দিন অথবা ফাইল আপলোড করুন..."
+            />
+
+            <ImageUploader
+              value={formData.footerLogo || ''}
+              onChange={url => setFormData({...formData, footerLogo: url})}
+              label="২. ফুটার লোগো (Footer Logo - ওয়েবসাইটের নিচে প্রদর্শিত হবে)"
+              placeholder="ফুটার লোগোর ড্রাইভ/ইমেজ লিংক দিন অথবা ফাইল আপলোড করুন..."
+            />
+          </div>
+        </div>
+
         <div className="bg-gray-50 p-4 rounded-xl border border-gray-200">
           <h3 className="font-bold text-lg mb-4 text-brand">Tracking & Analytics</h3>
           <div className="space-y-4">
