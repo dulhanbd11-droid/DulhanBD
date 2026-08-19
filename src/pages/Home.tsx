@@ -3,8 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ShoppingBag, Send, PlayCircle, Star, Heart, Search } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useCart } from '../context/CartContext';
-import { db } from '../firebase';
-import { collection, query, limit, getDocs, doc, getDoc } from 'firebase/firestore';
+import { useData } from '../context/DataContext';
 import SEO from '../components/SEO';
 import TopBannerSlider from '../components/TopBannerSlider';
 import { formatImageUrl } from '../utils/formatImage';
@@ -57,72 +56,7 @@ export const CATEGORIES_STRUCTURE = [
 export default function Home() {
   const navigate = useNavigate();
   const { addToCart, cart } = useCart();
-  const [products, setProducts] = useState<any[]>([]);
-  const [loadingProducts, setLoadingProducts] = useState(true);
-  const [loadingSettings, setLoadingSettings] = useState(true);
-  const [settings, setSettings] = useState<any>({
-    topBanners: [],
-    categoryBanners: [],
-    promoBanners: [],
-    heroTitle: '',
-    heroSubtitle: '',
-    videoUrl: '',
-    stats: { customers: '10000+', districts: '64', rating: '4.9★' },
-    promoCards: []
-  });
-  const [testimonials, setTestimonials] = useState<any[]>([]);
-
-  useEffect(() => {
-    // Fetch Settings
-    getDoc(doc(db, 'settings', 'home'))
-      .then((docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          if (data && data.data) {
-            setSettings((prev: any) => ({
-              ...prev,
-              ...data.data,
-              stats: { ...prev.stats, ...(data.data.stats || {}) }
-            }));
-          }
-        }
-      })
-      .catch((err) => {
-        console.error('Error fetching settings:', err);
-      })
-      .finally(() => {
-        setLoadingSettings(false);
-      });
-
-    // Fetch Products
-    const fetchProducts = async () => {
-      try {
-        const q = query(collection(db, 'products'), limit(8));
-        const querySnapshot = await getDocs(q);
-        const data = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        setProducts(data);
-      } catch (err) {
-        console.error('Error fetching products:', err);
-      } finally {
-        setLoadingProducts(false);
-      }
-    };
-
-    fetchProducts();
-
-    // Fetch Testimonials
-    const fetchTestimonials = async () => {
-      try {
-        const q = query(collection(db, 'testimonials'), limit(6));
-        const querySnapshot = await getDocs(q);
-        const data = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        setTestimonials(data);
-      } catch (err) {
-        console.error('Error fetching testimonials:', err);
-      }
-    };
-    fetchTestimonials();
-  }, []);
+  const { products, homeSettings: settings, testimonials, loadingProducts, loadingSettings } = useData();
 
   return (
     <div className="overflow-x-hidden bg-transparent text-gray-800 font-[sans-serif]">

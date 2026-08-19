@@ -1,41 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
-import { db } from '../firebase';
-import { doc, getDoc } from 'firebase/firestore';
+import { useData } from '../context/DataContext';
 import { Menu, X, ShoppingCart, User as UserIcon, LogOut, Home, Store, MapPin, Facebook, Youtube, BookOpen } from 'lucide-react';
 
 export const MainLayout = () => {
   const { user, userData, isAdmin, logout } = useAuth();
   const { cartCount } = useCart();
+  const { siteSettings } = useData();
   const location = useLocation();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
-  const [whatsappNumber, setWhatsappNumber] = useState('01837639776');
-  const [youtubeUrl, setYoutubeUrl] = useState('https://www.youtube.com/@dulhan-bd');
-  const [facebookUrl, setFacebookUrl] = useState('https://www.facebook.com/dulhanbd');
-  const [headerLogo, setHeaderLogo] = useState('');
-  const [footerLogo, setFooterLogo] = useState('');
 
-  useEffect(() => {
-    const fetchSiteSettings = async () => {
-      try {
-        const docRef = doc(db, 'settings', 'site_settings');
-        const docSnap = await getDoc(docRef);
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          if (data.whatsappNumber) setWhatsappNumber(data.whatsappNumber);
-          if (data.youtubeUrl) setYoutubeUrl(data.youtubeUrl);
-          if (data.facebookUrl) setFacebookUrl(data.facebookUrl);
-          if (data.headerLogo) setHeaderLogo(data.headerLogo);
-          if (data.footerLogo) setFooterLogo(data.footerLogo);
-        }
-      } catch (e) {
-        console.error('Error fetching site settings in MainLayout:', e);
-      }
-    };
-    fetchSiteSettings();
-  }, []);
+  const whatsappNumber = siteSettings.whatsappNumber || '01837639776';
+  const youtubeUrl = siteSettings.youtubeUrl || 'https://www.youtube.com/@dulhan-bd';
+  const facebookUrl = siteSettings.facebookUrl || 'https://www.facebook.com/dulhanbd';
+  const headerLogo = siteSettings.headerLogo || '';
+  const footerLogo = siteSettings.footerLogo || '';
 
   const getFormattedWhatsappLink = () => {
     const cleanNum = whatsappNumber.replace(/\D/g, '');

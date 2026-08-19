@@ -38,7 +38,7 @@ export default function Blog() {
         <div className="text-center mb-12">
           <h1 className="text-3xl md:text-5xl font-black mb-4">আমাদের ব্লগ</h1>
           <p className="text-gray-600 max-w-2xl mx-auto">
-            প্যারেন্টিং এবং বাচ্চাদের যত্নের বিভিন্ন বিষয়ে আমাদের নতুন সব তথ্য ও আর্টিকেল। 
+            ফ্যাশন এক্সেসরিজ, জুয়েলারি যত্ন ও স্কিনকেয়ারের বিভিন্ন বিষয়ে আমাদের নতুন সব টিপস ও আর্টিকেল। 
           </p>
         </div>
 

@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { collection, getDocs, query } from 'firebase/firestore';
-import { db } from '../firebase';
 import { CATEGORIES_STRUCTURE } from './Home';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ShoppingBag, Star, Heart, Filter } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useCart } from '../context/CartContext';
+import { useData } from '../context/DataContext';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import SEO from '../components/SEO';
@@ -14,33 +13,10 @@ import { generateSlug } from '../utils/slugify';
 
 export default function Shop() {
   const { addToCart, cart } = useCart();
+  const { products, loadingProducts: loading } = useData();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedCategoryParam = searchParams.get('cat') || 'ALL';
-
-  const [products, setProducts] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const fetchProducts = async () => {
-      try {
-        const q = query(collection(db, 'products'));
-        const querySnapshot = await getDocs(q);
-        
-        const data = querySnapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        }));
-        
-        setProducts(data);
-      } catch (error: any) {
-        console.error('Error fetching products:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchProducts();
-  }, []);
 
   const filteredProducts = selectedCategoryParam === 'ALL'
     ? products

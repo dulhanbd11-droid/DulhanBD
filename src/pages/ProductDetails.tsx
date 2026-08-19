@@ -5,6 +5,7 @@ import { db } from '../firebase';
 import { doc, getDoc, collection, query, where, getDocs, addDoc, serverTimestamp } from 'firebase/firestore';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { useData } from '../context/DataContext';
 import { ShoppingBag, Heart, Share2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import SEO from '../components/SEO';
@@ -16,36 +17,33 @@ export default function ProductDetails() {
   const navigate = useNavigate();
   const { addToCart, cart } = useCart();
   const { user } = useAuth();
-  const [product, setProduct] = useState<any>(null);
+  const { getProductById, siteSettings } = useData();
+
+  const cachedProd = id ? getProductById(id) : null;
+  const [product, setProduct] = useState<any>(cachedProd);
   const [qty, setQty] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [activeImage, setActiveImage] = useState<string>('');
+  const [loading, setLoading] = useState(!cachedProd);
+  const [activeImage, setActiveImage] = useState<string>(cachedProd?.image || '');
   const [selectedVariations, setSelectedVariations] = useState<Record<string, string>>({});
   const [reviews, setReviews] = useState<any[]>([]);
   const [newReviewText, setNewReviewText] = useState('');
   const [newReviewRating, setNewReviewRating] = useState(5);
   const [submittingReview, setSubmittingReview] = useState(false);
-  const [whatsappNumber, setWhatsappNumber] = useState('01837639776');
+  const whatsappNumber = siteSettings.whatsappNumber || '01837639776';
 
   useEffect(() => {
-    const fetchSiteSettings = async () => {
-      try {
-        const docRef = doc(db, 'settings', 'site_settings');
-        const docSnap = await getDoc(docRef);
-        if (docSnap.exists() && docSnap.data().whatsappNumber) {
-          setWhatsappNumber(docSnap.data().whatsappNumber);
-        }
-      } catch (e) {
-        console.error('Error fetching site settings for whatsapp:', e);
-      }
-    };
-    fetchSiteSettings();
-  }, []);
+    if (cachedProd && !product) {
+      setProduct(cachedProd);
+      setActiveImage(cachedProd.image);
+      setLoading(false);
+    }
+  }, [cachedProd, product]);
 
   useEffect(() => {
     const fetchProduct = async () => {
       try {
         if (!id) return;
+        // If we already have the product in cache, we just fetch fresh data quietly
         const docRef = doc(db, 'products', id);
         const docSnap = await getDoc(docRef);
         
@@ -56,7 +54,9 @@ export default function ProductDetails() {
 
         if (fetchedProduct) {
           setProduct(fetchedProduct);
-          setActiveImage(fetchedProduct.image);
+          if (!activeImage) {
+            setActiveImage(fetchedProduct.image);
+          }
           
           import('../utils/tracking').then(({ trackPixelEvent }) => {
             trackPixelEvent('ViewContent', {
@@ -70,7 +70,9 @@ export default function ProductDetails() {
         }
       } catch (error: any) {
         console.error('Error fetching product:', error);
-        toast.error('প্রোডাক্ট লোড করতে সমস্যা হয়েছে');
+        if (!product) {
+          toast.error('প্রোডাক্ট লোড করতে সমস্যা হয়েছে');
+        }
       } finally {
         setLoading(false);
       }

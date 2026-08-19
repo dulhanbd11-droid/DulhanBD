@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { Helmet } from 'react-helmet-async';
-import { db } from '../firebase';
-import { doc, getDoc } from 'firebase/firestore';
+import { useData } from '../context/DataContext';
 
 declare global {
   interface Window {
@@ -11,22 +10,7 @@ declare global {
 }
 
 export default function GlobalSettings() {
-  const [settings, setSettings] = useState<any>(null);
-
-  useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        const docRef = doc(db, 'settings', 'site_settings');
-        const docSnap = await getDoc(docRef);
-        if (docSnap.exists()) {
-          setSettings(docSnap.data());
-        }
-      } catch (e) {
-        console.error("Failed to fetch settings", e);
-      }
-    };
-    fetchSettings();
-  }, []);
+  const { siteSettings: settings } = useData();
 
   useEffect(() => {
     if (settings?.pixelId) {
