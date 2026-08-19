@@ -1,0 +1,6 @@
+{
+  "name": "DulhanBD",
+  "description": "DulhanBD - Premium e-commerce application for women's fashion accessories, jewelry, cosmetics, and gift combos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
