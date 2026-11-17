@@ -1,12 +1,19 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { createUserWithEmailAndPassword, updateProfile, signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  updateProfile,
+  sendEmailVerification,
+} from 'firebase/auth';
 import { auth } from '../firebase';
-import { motion } from 'motion/react';
+import { useAuth } from '../context/AuthContext';
 import { UserPlus, Mail, Lock, AlertCircle, User } from 'lucide-react';
 import toast from 'react-hot-toast';
+import SEO from '../components/SEO';
 
 export default function Signup() {
+  const { loginWithGoogle, googleAuthLoading } = useAuth();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -21,18 +28,19 @@ export default function Signup() {
 
     try {
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-      
       if (userCredential.user) {
         await updateProfile(userCredential.user, {
-          displayName: name
+          displayName: name,
         });
+        sendEmailVerification(userCredential.user).catch(() => {});
         toast.success('রেজিস্ট্রেশন সফল হয়েছে!');
         navigate('/dashboard');
       }
     } catch (err: any) {
-      const errorMessage = err.code === 'auth/email-already-in-use' 
-        ? 'এই ইমেইলটি ইতিমধ্যে ব্যবহার করা হয়েছে' 
-        : (err.message || 'Error signing up');
+      const errorMessage =
+        err.code === 'auth/email-already-in-use'
+          ? 'এই ইমেইলটি ইতিমধ্যে ব্যবহার করা হয়েছে'
+          : err.message || 'Error signing up';
       setError(errorMessage);
       toast.error('রেজিস্ট্রেশন ব্যর্থ হয়েছে: ' + errorMessage);
     } finally {
@@ -41,111 +49,115 @@ export default function Signup() {
   };
 
   const handleGoogleLogin = async () => {
-    try {
-      const provider = new GoogleAuthProvider();
-      await signInWithPopup(auth, provider);
+    setError(null);
+    const res = await loginWithGoogle();
+    if (res.success) {
       toast.success('রেজিস্ট্রেশন সফল হয়েছে!');
       navigate('/dashboard');
-    } catch (err: any) {
-      toast.error('গুগল লগইন ব্যর্থ হয়েছে। নতুন ট্যাবে ওপেন করে চেষ্টা করুন বা Firebase এ ডোমেইন অ্যাড করুন।');
-      console.error(err);
+    } else if (
+      res.errorMessage &&
+      res.errorCode !== 'auth/cancelled-popup-request' &&
+      res.errorCode !== 'auth/popup-closed-by-user'
+    ) {
+      setError(res.errorMessage);
     }
   };
 
-  // Remove the old 'if (submitted)' block if it was there
-  
   return (
-    <div className="min-h-[80vh] flex items-center justify-center px-4">
-      <motion.div 
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="max-w-md w-full bg-white rounded-3xl shadow-xl border border-gray-100 p-8"
-      >
-        <div className="text-center mb-8">
-          <div className="w-16 h-16 bg-accent/5 text-brand rounded-full flex items-center justify-center mx-auto mb-4">
-            <UserPlus size={32} />
+    <div className="min-h-[80vh] flex items-center justify-center px-4 py-10 bg-canvas">
+      <SEO title="রেজিস্ট্রেশন - Dulhan BD" url="https://dulhanbd.com/signup" />
+      <div className="max-w-md w-full bg-surface rounded-lg border border-border-subtle p-6 sm:p-8">
+        <div className="text-center mb-6">
+          <div className="w-14 h-14 bg-accent text-brand rounded-lg flex items-center justify-center mx-auto mb-3">
+            <UserPlus size={26} />
           </div>
-          <h1 className="text-2xl font-black text-brand">অ্যাকাউন্ট তৈরি করুন</h1>
-          <p className="text-gray-500 text-sm mt-1">নতুন অ্যাকাউন্ট তৈরি করতে সঠিক তথ্য দিন</p>
+          <h1 className="text-2xl font-bold text-ink">অ্যাকাউন্ট তৈরি করুন</h1>
+          <p className="text-muted text-xs sm:text-sm mt-1">
+            নতুন অ্যাকাউন্ট তৈরি করতে সঠিক তথ্য দিন
+          </p>
         </div>
 
-        <form onSubmit={handleSignup} className="space-y-6">
-          <div className="space-y-2">
-            <label className="text-sm font-semibold text-gray-700 block ml-1">নাম</label>
+        <form onSubmit={handleSignup} className="space-y-4">
+          <div>
+            <label className="text-xs sm:text-sm font-semibold text-ink block mb-1.5">নাম</label>
             <div className="relative">
-              <User className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-              <input 
+              <User className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" size={16} />
+              <input
                 required
-                type="text" 
+                type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="আপনার নাম"
-                className="w-full pl-10 pr-4 py-3 bg-gray-50 border border-gray-200 rounded-2xl outline-none focus:ring-2 focus:ring-accent/10 focus:border-brand transition-all"
+                placeholder="আপনার সম্পূর্ণ নাম"
+                className="w-full pl-9 pr-3.5 py-2.5 bg-canvas border border-border-subtle rounded-md text-sm outline-none focus:border-brand"
               />
             </div>
           </div>
 
-          <div className="space-y-2">
-            <label className="text-sm font-semibold text-gray-700 block ml-1">ইমেইল</label>
+          <div>
+            <label className="text-xs sm:text-sm font-semibold text-ink block mb-1.5">ইমেইল</label>
             <div className="relative">
-              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-              <input 
+              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" size={16} />
+              <input
                 required
-                type="email" 
+                type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="example@mail.com"
-                className="w-full pl-10 pr-4 py-3 bg-gray-50 border border-gray-200 rounded-2xl outline-none focus:ring-2 focus:ring-accent/10 focus:border-brand transition-all"
+                className="w-full pl-9 pr-3.5 py-2.5 bg-canvas border border-border-subtle rounded-md text-sm outline-none focus:border-brand"
               />
             </div>
           </div>
 
-          <div className="space-y-2">
-            <label className="text-sm font-semibold text-gray-700 block ml-1">পাসওয়ার্ড</label>
+          <div>
+            <label className="text-xs sm:text-sm font-semibold text-ink block mb-1.5">
+              পাসওয়ার্ড
+            </label>
             <div className="relative">
-              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-              <input 
+              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" size={16} />
+              <input
                 required
-                type="password" 
+                type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full pl-10 pr-4 py-3 bg-gray-50 border border-gray-200 rounded-2xl outline-none focus:ring-2 focus:ring-accent/10 focus:border-brand transition-all"
+                className="w-full pl-9 pr-3.5 py-2.5 bg-canvas border border-border-subtle rounded-md text-sm outline-none focus:border-brand"
               />
             </div>
           </div>
 
           {error && (
-            <div className="flex items-center gap-2 text-red-600 bg-red-50 p-3 rounded-xl text-sm border border-red-100">
-              <AlertCircle size={16} />
+            <div className="flex items-start gap-2 text-terracotta bg-terracotta/10 p-3 rounded-md text-xs border border-terracotta/20">
+              <AlertCircle size={15} className="shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
-          <button 
-            type="submit" 
-            disabled={loading}
-            className="w-full py-4 bg-brand text-white rounded-2xl font-bold text-lg shadow-lg hover:bg-brand-hover transition-all disabled:opacity-50"
+          <button
+            type="submit"
+            disabled={loading || googleAuthLoading}
+            className="w-full py-3 bg-brand hover:bg-brand-hover text-white rounded-md font-bold text-sm transition-colors disabled:opacity-50"
           >
-            {loading ? 'প্রসেসিং হচ্ছে...' : 'রেজিস্ট্রেশন'}
+            {loading ? 'প্রসেসিং হচ্ছে...' : 'রেজিস্ট্রেশন করুন'}
           </button>
         </form>
 
-        <div className="mt-6">
-          <div className="relative mb-6">
+        <div className="mt-5">
+          <div className="relative mb-5">
             <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-gray-200"></div>
+              <div className="w-full border-t border-border-subtle" />
             </div>
-            <div className="relative flex justify-center text-sm">
-              <span className="px-2 bg-white text-gray-500 font-medium">অথবা</span>
+            <div className="relative flex justify-center text-xs">
+              <span className="px-2 bg-surface text-muted">অথবা</span>
             </div>
           </div>
 
           <button
+            type="button"
+            disabled={loading || googleAuthLoading}
             onClick={handleGoogleLogin}
-            className="w-full py-4 bg-white border border-gray-200 text-gray-700 rounded-2xl font-bold text-lg shadow-sm hover:bg-gray-50 transition-all flex items-center justify-center gap-3"
+            className="w-full py-3 bg-surface border border-border-subtle hover:border-brand/40 text-ink rounded-md font-semibold text-sm transition-colors flex items-center justify-center gap-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <svg width="24" height="24" viewBox="0 0 24 24">
+            <svg width="20" height="20" viewBox="0 0 24 24">
               <path
                 d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
                 fill="#4285F4"
@@ -163,15 +175,19 @@ export default function Signup() {
                 fill="#EA4335"
               />
             </svg>
-            Google এর মাধ্যমে চালিয়ে যান
+            <span>
+              {googleAuthLoading ? 'Google পপআপ অপেক্ষা করছে...' : 'Google এর মাধ্যমে চালিয়ে যান'}
+            </span>
           </button>
         </div>
 
-        <div className="mt-8 text-center text-gray-600">
-          আগে থেকেই অ্যাকাউন্ট আছে? {' '}
-          <Link to="/login" className="text-brand font-bold hover:underline">লগইন করুন</Link>
+        <div className="mt-6 text-center text-xs sm:text-sm text-muted">
+          আগে থেকেই অ্যাকাউন্ট আছে?{' '}
+          <Link to="/login" className="text-brand font-bold hover:underline">
+            লগইন করুন
+          </Link>
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 {
-  "name": "DulhanBD",
-  "description": "DulhanBD - Premium e-commerce application for women's fashion accessories, jewelry, cosmetics, and gift combos.",
+  "name": "Dulhan BD",
+  "description": "Dulhan BD - Fashion, Winter Wear (Multi-Style Hoodies & Sweaters), Bags & Lifestyle Apparel Store in Bangladesh.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

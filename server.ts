@@ -1,7 +1,42 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
+
+function getFirestoreRestBase(): string {
+  try {
+    const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(configPath)) {
+      const cfg = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+      const projectId = cfg.projectId || 'dulhanbd';
+      const dbId = cfg.firestoreDatabaseId || '(default)';
+      return `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${dbId}/documents`;
+    }
+  } catch (e) {
+    console.warn('Could not read firebase-applet-config.json:', e);
+  }
+  return 'https://firestore.googleapis.com/v1/projects/dulhanbd/databases/(default)/documents';
+}
+
+const FIRESTORE_REST_BASE = getFirestoreRestBase();
+
+function sha256Normalize(value?: string): string | undefined {
+  if (!value) return undefined;
+  const cleaned = value.trim().toLowerCase();
+  if (!cleaned) return undefined;
+  return crypto.createHash('sha256').update(cleaned).digest('hex');
+}
+
+function normalizePhoneSha256(phone?: string): string | undefined {
+  if (!phone) return undefined;
+  let digits = phone.replace(/\D/g, '');
+  if (!digits) return undefined;
+  if (digits.startsWith('01') && digits.length === 11) {
+    digits = `88${digits}`;
+  }
+  return crypto.createHash('sha256').update(digits).digest('hex');
+}
 
 export function formatImageUrl(url: string) {
   if (!url) return '';
@@ -63,13 +98,13 @@ const DUMMY_PRODUCTS = [
 
 async function getSiteSettings() {
   try {
-    const res = await fetch(`https://firestore.googleapis.com/v1/projects/gen-lang-client-0130212784/databases/ai-studio-babypyar-b2bc1c00-63d4-43df-b41d-c3a64fbf0694/documents/settings/site_settings`);
+    const res = await fetch(`${FIRESTORE_REST_BASE}/settings/site_settings`);
     if (res.ok) {
       const data: any = await res.json();
       if (data.fields) {
         return {
-          siteTitle: data.fields.siteTitle?.stringValue || 'DulhanBD - Women\'s Fashion, Jewelry & Cosmetics',
-          siteDescription: data.fields.siteDescription?.stringValue || 'DulhanBD offers premium women bags, clutches, jewelry collections & cosmetics.',
+          siteTitle: data.fields.siteTitle?.stringValue || 'Dulhan BD - Winter Collection, Bags, Fashion Accessories & Jewelry',
+          siteDescription: data.fields.siteDescription?.stringValue || 'Dulhan BD (dulhanbd.com) offers curated Kashmiri Sweaters, Hoodies, Ponchos, Bags, Fashion Accessories, Jewelry & Women\'s Fashion in Bangladesh.',
           ogImage: data.fields.ogImage?.stringValue || '',
           pixelId: data.fields.pixelId?.stringValue || null,
           capiToken: data.fields.capiToken?.stringValue || null,
@@ -81,8 +116,8 @@ async function getSiteSettings() {
     console.error('Error fetching site settings from firestore:', e);
   }
   return {
-    siteTitle: 'DulhanBD - Women\'s Fashion, Jewelry & Cosmetics',
-    siteDescription: 'DulhanBD offers premium women bags, clutches, jewelry collections & cosmetics.',
+    siteTitle: 'Dulhan BD - Winter Collection, Bags, Fashion Accessories & Jewelry',
+    siteDescription: 'Dulhan BD (dulhanbd.com) offers curated Kashmiri Sweaters, Hoodies, Ponchos, Bags, Fashion Accessories, Jewelry & Women\'s Fashion in Bangladesh.',
     ogImage: '',
     pixelId: null,
     capiToken: null,
@@ -92,7 +127,7 @@ async function getSiteSettings() {
 
 async function getProduct(id: string) {
   try {
-    const res = await fetch(`https://firestore.googleapis.com/v1/projects/gen-lang-client-0130212784/databases/ai-studio-babypyar-b2bc1c00-63d4-43df-b41d-c3a64fbf0694/documents/products/${id}`);
+    const res = await fetch(`${FIRESTORE_REST_BASE}/products/${id}`);
     if (res.ok) {
       const data: any = await res.json();
       if (data.fields) {
@@ -158,52 +193,60 @@ async function startServer() {
 
   app.post('/api/capi', async (req, res) => {
     try {
-      const { eventName, data, sourceUrl } = req.body;
+      const { eventName, eventId, data, userData, fbp, fbc, sourceUrl } = req.body;
       const settings = await getSiteSettings();
 
       if (!settings.pixelId || !settings.capiToken) {
-        return res.status(400).json({ error: 'CAPI not configured' });
+        return res.status(200).json({ skipped: true, reason: 'CAPI not configured' });
       }
 
       const clientIpAddress = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
       const clientUserAgent = req.headers['user-agent'];
-      
       const currentTimestamp = Math.floor(Date.now() / 1000);
-      
-      // Compute standard hashed data points if possible
-      let user_data: any = {
-        client_ip_address: typeof clientIpAddress === 'string' ? clientIpAddress.split(',')[0] : clientIpAddress,
+
+      const user_data: any = {
+        client_ip_address: typeof clientIpAddress === 'string' ? clientIpAddress.split(',')[0].trim() : clientIpAddress,
         client_user_agent: clientUserAgent,
       };
 
-      // Facebook requires fbp / fbc cookies. For a basic implementation, we just send what we have.
-      // If we had fbp from cookie:
-      // const cookies = req.headers.cookie; ... parse ...
-      
+      if (fbp) user_data.fbp = fbp;
+      if (fbc) user_data.fbc = fbc;
+
+      const hashedEmail = sha256Normalize(userData?.email);
+      const hashedPhone = normalizePhoneSha256(userData?.phone);
+      const hashedFirstName = sha256Normalize(userData?.name?.split(' ')[0]);
+      const hashedCountry = sha256Normalize(userData?.country || 'bd');
+
+      if (hashedEmail) user_data.em = [hashedEmail];
+      if (hashedPhone) user_data.ph = [hashedPhone];
+      if (hashedFirstName) user_data.fn = [hashedFirstName];
+      if (hashedCountry) user_data.country = [hashedCountry];
+
       const custom_data: any = {};
-      if (data?.value) custom_data.value = data.value;
+      if (data?.value !== undefined) custom_data.value = data.value;
       if (data?.currency) custom_data.currency = data.currency;
       if (data?.content_name) custom_data.content_name = data.content_name;
       if (data?.content_ids) custom_data.content_ids = data.content_ids;
       if (data?.content_type) custom_data.content_type = data.content_type;
       if (data?.contents) custom_data.contents = data.contents;
-      if (data?.num_items) custom_data.num_items = data.num_items;
+      if (data?.num_items !== undefined) custom_data.num_items = data.num_items;
 
       const eventPayload = {
         data: [
           {
             event_name: eventName,
             event_time: currentTimestamp,
-            event_source_url: sourceUrl || req.headers.referer || '',
+            ...(eventId ? { event_id: eventId } : {}),
+            event_source_url: sourceUrl || req.headers.referer || 'https://dulhanbd.com/',
             action_source: 'website',
             user_data,
-            custom_data
-          }
-        ]
+            custom_data,
+          },
+        ],
       };
 
       const capiUrl = `https://graph.facebook.com/v19.0/${settings.pixelId}/events?access_token=${settings.capiToken}`;
-      
+
       const fbRes = await fetch(capiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -223,7 +266,7 @@ async function startServer() {
       // Get all products. In a real app we might want to paginate or cache, but for now we fetch all we can reasonably get.
       let productLinks = '';
       try {
-        const firestoreUrl = 'https://firestore.googleapis.com/v1/projects/gen-lang-client-0130212784/databases/ai-studio-babypyar-b2bc1c00-63d4-43df-b41d-c3a64fbf0694/documents/products';
+        const firestoreUrl = `${FIRESTORE_REST_BASE}/products`;
         const fpRes = await fetch(firestoreUrl);
         if (fpRes.ok) {
           const data: any = await fpRes.json();
@@ -349,7 +392,7 @@ Sitemap: https://dulhanbd.com/sitemap.xml`;
 
       // Inject meta tags for Facebook and Twitter
       let metaTags = `
-        <meta property="og:site_name" content="Baby Pyar" />
+        <meta property="og:site_name" content="Dulhan BD" />
         <meta property="og:title" content="${safeName}" />
         <meta property="og:description" content="${safeDesc}" />
         ${safeImage ? `
@@ -380,7 +423,7 @@ Sitemap: https://dulhanbd.com/sitemap.xml`;
               "description": "${safeDesc}",
               "brand": {
                 "@type": "Brand",
-                "name": "Baby Pyar"
+                "name": "Dulhan BD"
               },
               "offers": {
                 "@type": "Offer",

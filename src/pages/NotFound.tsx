@@ -5,34 +5,34 @@ import SEO from '../components/SEO';
 
 export default function NotFound() {
   return (
-    <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center">
-      <SEO 
-        title="Page Not Found - 404" 
+    <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center bg-canvas text-ink">
+      <SEO
+        title="Page Not Found - 404 | Dulhan BD"
         description="আপনি যে পেজটি খুঁজছেন তা পাওয়া যায়নি।"
       />
-      <div className="bg-brand/10 w-24 h-24 rounded-full flex items-center justify-center mb-6">
-        <span className="text-4xl font-black text-brand">404</span>
+      <div className="bg-accent w-20 h-20 rounded-lg flex items-center justify-center mb-5 border border-border-subtle">
+        <span className="text-3xl font-bold text-brand tabular-nums">404</span>
       </div>
-      <h1 className="text-3xl md:text-5xl font-black text-gray-900 mb-4">
+      <h1 className="text-2xl sm:text-3xl font-bold text-ink mb-3">
         দুঃখিত! পেজটি <span className="text-brand">পাওয়া যায়নি</span>
       </h1>
-      <p className="text-gray-600 mb-8 max-w-md">
-        আপনি যে লিংকটি খুঁজছেন সেটি হয়তো রিমুভ করা হয়েছে অথবা লিংকটি ভুল। অনুগ্রহ করে হোমপেজে ফিরে গিয়ে আবার চেষ্টা করুন।
+      <p className="text-muted text-sm mb-6 max-w-md">
+        আপনি যে লিংকটি খুঁজছেন সেটি হয়তো পরিবর্তন হয়েছে অথবা লিংকটি ভুল। অনুগ্রহ করে হোমপেজে ফিরে যান।
       </p>
-      
-      <div className="flex flex-col sm:flex-row gap-4">
-        <Link 
+
+      <div className="flex flex-col sm:flex-row gap-3">
+        <Link
           to="/"
-          className="bg-brand hover:bg-brand-hover text-white px-8 py-3.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-sm"
+          className="bg-brand hover:bg-brand-hover text-white px-6 py-2.5 rounded-md font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
         >
-          <ArrowLeft size={20} />
+          <ArrowLeft size={17} />
           হোমপেজে ফিরে যান
         </Link>
-        <Link 
+        <Link
           to="/shop"
-          className="bg-gray-100 hover:bg-gray-200 text-gray-900 px-8 py-3.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-all"
+          className="bg-surface border border-border-subtle hover:border-brand/40 text-ink px-6 py-2.5 rounded-md font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
         >
-          <ShoppingBag size={20} />
+          <ShoppingBag size={17} />
           শপে যান
         </Link>
       </div>

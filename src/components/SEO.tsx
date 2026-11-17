@@ -9,22 +9,23 @@ interface SEOProps {
   jsonLd?: Record<string, any>;
 }
 
-export default function SEO({ 
-  title = 'DulhanBD - Women\'s Fashion Accessories, Jewelry & Cosmetics', 
-  description = 'DulhanBD offers the best premium women\'s fashion accessories, jewelry collections, skincare & cosmetics, watches, and gift combos in Bangladesh.',
+export default function SEO({
+  title = 'Dulhan BD - Winter Collection, Bags, Fashion Accessories & Jewelry',
+  description = 'Dulhan BD (dulhanbd.com) offers curated Kashmiri Sweaters, Hoodies, Ponchos, Bags, Fashion Accessories, Jewelry & Women\'s Fashion in Bangladesh.',
   type = 'website',
   image = '/logo-landscape.svg',
   url = 'https://dulhanbd.com',
-  jsonLd
+  jsonLd,
 }: SEOProps) {
-  const fullTitle = title.includes('DulhanBD') ? title : `${title} | DulhanBD`;
+  const fullTitle =
+    title.includes('Dulhan BD') || title.includes('DulhanBD') ? title : `${title} | Dulhan BD`;
 
   return (
     <Helmet>
       <title>{fullTitle}</title>
       <meta name="description" content={description} />
       <link rel="canonical" href={url} />
-      
+
       {/* Open Graph / Facebook */}
       <meta property="og:type" content={type} />
       <meta property="og:url" content={url} />
@@ -39,12 +40,7 @@ export default function SEO({
       <meta property="twitter:description" content={description} />
       <meta property="twitter:image" content={image} />
 
-      {/* Structured Data (JSON-LD) */}
-      {jsonLd && (
-        <script type="application/ld+json">
-          {JSON.stringify(jsonLd)}
-        </script>
-      )}
+      {jsonLd && <script type="application/ld+json">{JSON.stringify(jsonLd)}</script>}
     </Helmet>
   );
 }

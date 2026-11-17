@@ -1,44 +1,80 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Global default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
     // Utility functions
     function signedIn() {
       return request.auth != null;
     }
-    
+
     function isOwner(userId) {
       return signedIn() && request.auth.uid == userId;
     }
-    
+
+    function isVerifiedAdminEmail() {
+      return signedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email_verified == true &&
+        (request.auth.token.email == 'dulhanbd11@gmail.com' ||
+         request.auth.token.email == 'abirmohsin02@gmail.com');
+    }
+
     function isAdmin() {
-      return signedIn() && 
-        (request.auth.token.email == 'dulhanbd11@gmail.com' || 
-         request.auth.token.email == 'abirmohsin02@gmail.com' || 
+      return isVerifiedAdminEmail() ||
+        (signedIn() &&
+         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin');
     }
 
     // Users collection
     match /users/{userId} {
-      allow read: if signedIn();
-      allow create: if signedIn() && request.auth.uid == userId;
-      allow update: if signedIn() && (request.auth.uid == userId || isAdmin());
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) &&
+        (!('role' in request.resource.data) ||
+         request.resource.data.role == 'customer' ||
+         (request.resource.data.role == 'admin' && isVerifiedAdminEmail()));
+      allow update: if isAdmin() || (isOwner(userId) &&
+        (!('role' in request.resource.data) || request.resource.data.role == resource.data.role));
       allow delete: if isAdmin();
     }
 
-    // Products collection
+    // Categories collection (public read, admin write)
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Products collection (public read, admin write)
     match /products/{productId} {
       allow read: if true;
       allow write: if isAdmin();
     }
 
-    // Orders collection
+    // Dedicated Ad Landing Pages collection (public read, admin write)
+    match /landing_pages/{pageId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Orders collection (guest & user create, tracking read, admin management)
     match /orders/{orderId} {
-      // Allow anybody to read a specific order if they have the ID (for tracking)
-      allow read: if true; 
-      allow create: if true;
+      allow read: if true;
+      allow create: if request.resource.data.customerName is string &&
+        request.resource.data.customerName.size() > 0 &&
+        request.resource.data.customerName.size() <= 200 &&
+        request.resource.data.customerPhone is string &&
+        request.resource.data.customerPhone.size() >= 6 &&
+        request.resource.data.customerPhone.size() <= 30 &&
+        request.resource.data.totalAmount is number &&
+        request.resource.data.totalAmount >= 0 &&
+        request.resource.data.status == 'pending';
       allow update: if isAdmin() || (signedIn() && (
-        resource.data.userId == request.auth.uid && 
-        resource.data.status == 'pending' && 
+        resource.data.userId == request.auth.uid &&
+        resource.data.status == 'pending' &&
         request.resource.data.status == 'cancelled'
       ));
       allow delete: if isAdmin();
@@ -47,14 +83,16 @@ service cloud.firestore {
     // Testimonials collection
     match /testimonials/{testimonialId} {
       allow read: if true;
-      allow create: if true; // anyone can test/review? Or signedIn?
-      allow update, delete: if isAdmin();
+      allow write: if isAdmin();
     }
 
     // Product reviews collection
     match /product_reviews/{reviewId} {
       allow read: if true;
-      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid &&
+        request.resource.data.text is string && request.resource.data.text.size() > 0 &&
+        request.resource.data.text.size() <= 2000 &&
+        request.resource.data.rating is number && request.resource.data.rating >= 1 && request.resource.data.rating <= 5;
       allow update, delete: if isAdmin();
     }
 
@@ -62,6 +100,14 @@ service cloud.firestore {
     match /blog_posts/{postId} {
       allow read: if true;
       allow write: if isAdmin();
+    }
+
+    // Newsletter subscribers collection
+    match /newsletter_subscribers/{subId} {
+      allow create: if request.resource.data.email is string &&
+        request.resource.data.email.size() > 3 &&
+        request.resource.data.email.size() <= 150;
+      allow read, update, delete: if isAdmin();
     }
 
     // Settings collection
@@ -72,7 +118,8 @@ service cloud.firestore {
 
     // Test collection for testConnection()
     match /test/{testId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAdmin();
     }
   }
 }

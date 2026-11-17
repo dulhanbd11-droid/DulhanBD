@@ -1,23 +1,55 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { db } from '../firebase';
-import { doc, getDoc, collection, query, where, getDocs, addDoc, serverTimestamp } from 'firebase/firestore';
+import {
+  doc,
+  getDoc,
+  collection,
+  query,
+  where,
+  getDocs,
+  addDoc,
+  serverTimestamp,
+} from 'firebase/firestore';
 import { useCart } from '../context/CartContext';
+import { useWishlist } from '../context/WishlistContext';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
-import { ShoppingBag, Heart, Share2 } from 'lucide-react';
+import {
+  ShoppingBag,
+  Heart,
+  Share2,
+  Truck,
+  ShieldCheck,
+  ChevronDown,
+  ChevronUp,
+  ArrowRight,
+  Minus,
+  Plus,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import SEO from '../components/SEO';
+import { ProductCard, isProductOutOfStock } from '../components/ProductCard';
 import { formatImageUrl } from '../utils/formatImage';
-import { parseVariationOption, calculateAdjustedPrice } from '../utils/variationUtils';
+import { generateSlug } from '../utils/slugify';
+import {
+  parseVariationOption,
+  calculateAdjustedPrice,
+  getOptionImage,
+  resolveVariationImage,
+  findVariationsMatchingImage,
+  collectProductImages,
+  ProductVariation,
+} from '../utils/variationUtils';
 
 export default function ProductDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { addToCart, cart } = useCart();
+  const { isInWishlist, toggleWishlist } = useWishlist();
   const { user } = useAuth();
-  const { getProductById, siteSettings } = useData();
+  const { products, getProductById, siteSettings } = useData();
 
   const cachedProd = id ? getProductById(id) : null;
   const [product, setProduct] = useState<any>(cachedProd);
@@ -25,56 +57,61 @@ export default function ProductDetails() {
   const [loading, setLoading] = useState(!cachedProd);
   const [activeImage, setActiveImage] = useState<string>(cachedProd?.image || '');
   const [selectedVariations, setSelectedVariations] = useState<Record<string, string>>({});
+  const [descExpanded, setDescExpanded] = useState(false);
+
   const [reviews, setReviews] = useState<any[]>([]);
   const [newReviewText, setNewReviewText] = useState('');
   const [newReviewRating, setNewReviewRating] = useState(5);
   const [submittingReview, setSubmittingReview] = useState(false);
+
   const whatsappNumber = siteSettings.whatsappNumber || '01837639776';
 
   useEffect(() => {
-    if (cachedProd && !product) {
+    setSelectedVariations({});
+    setQty(1);
+    setDescExpanded(false);
+    if (cachedProd) {
       setProduct(cachedProd);
-      setActiveImage(cachedProd.image);
+      setActiveImage(cachedProd.image || '');
       setLoading(false);
+    } else {
+      setLoading(true);
     }
-  }, [cachedProd, product]);
+  }, [id, cachedProd]);
 
   useEffect(() => {
+    let mounted = true;
     const fetchProduct = async () => {
       try {
         if (!id) return;
-        // If we already have the product in cache, we just fetch fresh data quietly
         const docRef = doc(db, 'products', id);
         const docSnap = await getDoc(docRef);
-        
-        let fetchedProduct: any = null;
-        if (docSnap.exists()) {
-          fetchedProduct = { id: docSnap.id, ...docSnap.data() };
-        }
+        if (!mounted) return;
 
-        if (fetchedProduct) {
+        if (docSnap.exists()) {
+          const fetchedProduct: any = { id: docSnap.id, ...docSnap.data() };
           setProduct(fetchedProduct);
-          if (!activeImage) {
-            setActiveImage(fetchedProduct.image);
-          }
-          
+          setActiveImage((prev) => prev || fetchedProduct.image || '');
+
           import('../utils/tracking').then(({ trackPixelEvent }) => {
             trackPixelEvent('ViewContent', {
               content_name: fetchedProduct.name,
               content_ids: [fetchedProduct.id],
               content_type: 'product',
-              value: fetchedProduct.price,
-              currency: 'BDT'
+              value: Number(fetchedProduct.price || 0),
+              currency: 'BDT',
             });
           });
+        } else if (!cachedProd) {
+          setProduct(null);
         }
-      } catch (error: any) {
+      } catch (error) {
         console.error('Error fetching product:', error);
-        if (!product) {
+        if (!cachedProd) {
           toast.error('প্রোডাক্ট লোড করতে সমস্যা হয়েছে');
         }
       } finally {
-        setLoading(false);
+        if (mounted) setLoading(false);
       }
     };
 
@@ -83,8 +120,8 @@ export default function ProductDetails() {
       try {
         const q = query(collection(db, 'product_reviews'), where('productId', '==', id));
         const snapshot = await getDocs(q);
-        const docs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-        // Sort in memory to avoid needing a composite index
+        if (!mounted) return;
+        const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
         docs.sort((a: any, b: any) => {
           const timeA = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
           const timeB = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
@@ -92,71 +129,191 @@ export default function ProductDetails() {
         });
         setReviews(docs);
       } catch (error) {
-        console.error('Failed to fetch product reviews from database:', error);
+        console.error('Failed to fetch product reviews:', error);
       }
     };
 
     fetchProduct();
     fetchReviews();
+    return () => {
+      mounted = false;
+    };
   }, [id]);
 
-  // Backwards compatibility for parsing variations
-  const productVariations = product?.variations || [];
-  if (product && productVariations.length === 0 && product.variationType && product.variationType !== 'none') {
-    productVariations.push({
-      name: product.variationType === 'size' ? 'Size' : product.variationType === 'age' ? 'Age' : product.variationType,
-      options: product.availableVariations || []
-    });
-  }
+  const productVariations: ProductVariation[] = useMemo(() => {
+    if (!product) return [];
+    if (Array.isArray(product.variations) && product.variations.length > 0) {
+      return product.variations;
+    }
+    if (product.variationType && product.variationType !== 'none') {
+      return [
+        {
+          name:
+            product.variationType === 'size'
+              ? 'Size'
+              : product.variationType === 'age'
+              ? 'Style'
+              : product.variationType,
+          options: product.availableVariations || [],
+        },
+      ];
+    }
+    return [];
+  }, [product]);
 
-  const defaultVars: Record<string, string> = {};
-  if (product && productVariations.length > 0) {
-    productVariations.forEach((v: any) => {
+  const defaultVars = useMemo(() => {
+    const map: Record<string, string> = {};
+    productVariations.forEach((v) => {
+      if (!Array.isArray(v.options) || v.options.length === 0) return;
       let lowestOptionStr = v.options[0];
       let lowestAmount = Infinity;
       v.options.forEach((opt: string) => {
         const parsed = parseVariationOption(opt);
         if (parsed.priceDiff < lowestAmount) {
-           lowestAmount = parsed.priceDiff;
-           lowestOptionStr = opt;
+          lowestAmount = parsed.priceDiff;
+          lowestOptionStr = opt;
         }
       });
-      defaultVars[v.name] = lowestOptionStr || v.options[0];
+      map[v.name] = lowestOptionStr || v.options[0];
     });
-  }
+    return map;
+  }, [productVariations]);
 
-  // Merge defaults with selected to ensure all variations have a value
-  const activeVariations = { ...defaultVars, ...selectedVariations };
+  const activeVariations = useMemo(
+    () => ({ ...defaultVars, ...selectedVariations }),
+    [defaultVars, selectedVariations]
+  );
+
+  const galleryImages = useMemo(
+    () => collectProductImages(product?.image, product?.gallery, productVariations),
+    [product?.image, product?.gallery, productVariations]
+  );
+
+  const resolvedVariationImage = useMemo(
+    () => resolveVariationImage(productVariations, activeVariations, product?.image || ''),
+    [productVariations, activeVariations, product?.image]
+  );
+
+  useEffect(() => {
+    if (!product) return;
+    if (Object.keys(selectedVariations).length === 0 && resolvedVariationImage) {
+      setActiveImage(resolvedVariationImage);
+    }
+  }, [product?.id, resolvedVariationImage]);
+
+  const handleSelectVariation = (variationName: string, option: string) => {
+    const nextVariations = { ...activeVariations, [variationName]: option };
+    setSelectedVariations((prev) => ({ ...prev, [variationName]: option }));
+
+    const group = productVariations.find((v) => v.name === variationName);
+    const directImg = getOptionImage(group, option);
+    if (directImg) {
+      setActiveImage(directImg);
+    } else {
+      const nextResolved = resolveVariationImage(
+        productVariations,
+        nextVariations,
+        product?.image || ''
+      );
+      if (nextResolved) setActiveImage(nextResolved);
+    }
+  };
+
+  const handleSelectGalleryImage = (imgUrl: string) => {
+    const formatted = formatImageUrl(imgUrl);
+    setActiveImage(formatted);
+    const matched = findVariationsMatchingImage(productVariations, formatted);
+    if (Object.keys(matched).length > 0) {
+      setSelectedVariations((prev) => ({ ...prev, ...matched }));
+    }
+  };
+
+  const relatedProducts = useMemo(() => {
+    if (!product) return [];
+    const currentCat = String(product.category || '').toLowerCase();
+    return products
+      .filter((p) => {
+        if (p.id === product.id) return false;
+        if (isProductOutOfStock(p)) return false;
+        const pCat = String(p.category || '').toLowerCase();
+        return pCat === currentCat || pCat.includes(currentCat) || currentCat.includes(pCat);
+      })
+      .slice(0, 4);
+  }, [products, product]);
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(window.location.href);
-    toast.success('লিংক কপি করা হয়েছে!');
+    toast.success('প্রোডাক্ট লিংক কপি করা হয়েছে!');
   };
 
-  if (loading) return <div className="py-20 text-center text-gray-500">লোড হচ্ছে...</div>;
-  if (!product) return <div className="py-20 text-center text-gray-500">প্রোডাক্ট পাওয়া যায়নি।</div>;
+  if (loading) {
+    return (
+      <div className="py-12 px-4 max-w-7xl mx-auto">
+        <div className="bg-surface rounded-lg border border-border-subtle p-6 grid md:grid-cols-2 gap-8">
+          <div className="aspect-square bg-border-soft animate-pulse rounded-md" />
+          <div className="space-y-4">
+            <div className="h-4 w-24 bg-border-soft animate-pulse rounded-sm" />
+            <div className="h-8 w-3/4 bg-border-soft animate-pulse rounded-sm" />
+            <div className="h-8 w-32 bg-border-soft animate-pulse rounded-sm" />
+            <div className="h-24 w-full bg-border-soft animate-pulse rounded-md" />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-  const basePrice = product.price;
-  const original = product.originalPrice || basePrice;
-  
+  if (!product) {
+    return (
+      <div className="py-20 px-4 text-center max-w-md mx-auto">
+        <ShoppingBag className="mx-auto text-muted mb-3" size={44} />
+        <h2 className="text-xl font-bold text-ink mb-2">প্রোডাক্টটি পাওয়া যায়নি</h2>
+        <p className="text-sm text-muted mb-5">সম্ভবত প্রোডাক্টটি স্টোর থেকে সরানো হয়েছে।</p>
+        <Link
+          to="/shop"
+          className="inline-flex items-center gap-2 px-5 py-2.5 bg-brand text-white rounded-md text-sm font-semibold hover:bg-brand-hover"
+        >
+          শপে ফিরে যান
+        </Link>
+      </div>
+    );
+  }
+
+  const outOfStock = isProductOutOfStock(product);
+  const basePrice = Number(product.price || 0);
+  const original = Number(product.originalPrice || product.original_price || basePrice);
   const selectedOptionsList = Object.values(activeVariations) as string[];
-  const finalPrice = calculateAdjustedPrice(basePrice, selectedOptionsList, productVariations) || basePrice;
+  const finalPrice =
+    calculateAdjustedPrice(basePrice, selectedOptionsList, productVariations) || basePrice;
   const hasDiscount = original > basePrice;
-  // If baseline has discount, apply same flat adjustment to original price
-  const finalOriginalPrice = hasDiscount ? calculateAdjustedPrice(original, selectedOptionsList, productVariations) : original;
+  const finalOriginalPrice = hasDiscount
+    ? calculateAdjustedPrice(original, selectedOptionsList, productVariations)
+    : original;
 
-  // The formatted string for Cart (without | priceDiff)
-  const variationsString = Object.keys(activeVariations).length > 0 
-    ? Object.entries(activeVariations).map(([k, v]) => `${k}: ${parseVariationOption(v as string).label}`).join(', ') 
-    : undefined;
+  const variationsString =
+    Object.keys(activeVariations).length > 0
+      ? Object.entries(activeVariations)
+          .map(([k, v]) => `${k}: ${parseVariationOption(v).label}`)
+          .join(', ')
+      : undefined;
 
-  const inCart = cart.some(item => 
-    item.id === product.id && 
-    (item.variation === variationsString || (!item.variation && !variationsString))
+  const inCart = cart.some(
+    (item) =>
+      item.id === product.id &&
+      (item.variation === variationsString || (!item.variation && !variationsString))
   );
 
+  const wishlisted = isInWishlist(product.id);
+  const canonicalUrl = `https://dulhanbd.com/product/${generateSlug(product.name)}/${product.id}`;
+
+  const variantOrderImage =
+    resolvedVariationImage || activeImage || formatImageUrl(product.image);
+
   const handleAddToCart = (shouldRedirect = false) => {
-    // Check if all variations are selected
+    if (outOfStock) {
+      toast.error('দুঃখিত, এই প্রোডাক্টটি বর্তমানে স্টকে নেই');
+      return;
+    }
+
     if (productVariations.length > 0) {
       const missing = productVariations.find((v: any) => !activeVariations[v.name]);
       if (missing) {
@@ -164,273 +321,525 @@ export default function ProductDetails() {
         return;
       }
     }
-    
-    addToCart({ 
-      id: product.id, 
-      name: product.name, 
-      price: finalPrice, 
-      image: product.image,
-      variation: variationsString,
-      freeDelivery: product.freeDelivery || false,
-      customBkashDiscount: product.customBkashDiscount || 0
-    }, qty);
-    
+
+    addToCart(
+      {
+        id: product.id,
+        name: product.name,
+        price: finalPrice,
+        image: variantOrderImage,
+        variation: variationsString,
+        freeDelivery: product.freeDelivery || false,
+        customBkashDiscount: product.customBkashDiscount || 0,
+      },
+      qty
+    );
+
     if (shouldRedirect) {
       navigate('/checkout');
-    } else {
-      toast.success('কার্টে যোগ করা হয়েছে');
     }
+  };
+
+  const handleToggleWishlist = () => {
+    toggleWishlist({
+      id: product.id,
+      name: product.name,
+      price: finalPrice,
+      originalPrice: finalOriginalPrice,
+      image: variantOrderImage,
+      category: product.category,
+      stock: product.stock,
+      inStock: product.inStock,
+      freeDelivery: product.freeDelivery,
+      customBkashDiscount: product.customBkashDiscount,
+      variations: productVariations,
+    });
   };
 
   const handleAddReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) {
-      toast.error('রিভিউ দিতে লগইন করুন');
+      toast.error('রিভিউ দিতে অনুগ্রহ করে লগইন করুন');
       return;
     }
     if (!newReviewText.trim()) return toast.error('রিভিউ লিখুন');
     if (!id) return;
-    
+
     setSubmittingReview(true);
     try {
       await addDoc(collection(db, 'product_reviews'), {
         productId: id,
         userId: user.uid,
         userName: user.displayName || 'Customer',
-        text: newReviewText,
+        text: newReviewText.trim(),
         rating: newReviewRating,
-        createdAt: serverTimestamp()
+        createdAt: serverTimestamp(),
       });
-      toast.success('রিভিউ যোগ করা হয়েছে');
+      toast.success('রিভিউ যুক্ত করা হয়েছে!');
       setNewReviewText('');
       setNewReviewRating(5);
-      
+
       const q = query(collection(db, 'product_reviews'), where('productId', '==', id));
       const snapshot = await getDocs(q);
-      const docs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
       docs.sort((a: any, b: any) => {
-        const timeA = a.createdAt?.toMillis ? a.createdAt.toMillis() : Date.now(); // Assume new review is now if no timestamp yet (pending)
+        const timeA = a.createdAt?.toMillis ? a.createdAt.toMillis() : Date.now();
         const timeB = b.createdAt?.toMillis ? b.createdAt.toMillis() : Date.now();
         return timeB - timeA;
       });
       setReviews(docs);
     } catch (err: any) {
       console.error('Add review error:', err);
-      toast.error('রিভিউ দিতে সমস্যা হয়েছে: ' + (err.message || 'Unknown error'));
+      toast.error('রিভিউ দিতে সমস্যা হয়েছে');
     } finally {
       setSubmittingReview(false);
     }
   };
 
   const handleWhatsAppOrder = () => {
-    if (!product) return;
-    const selectedVarsText = Object.entries(activeVariations)
-      .map(([k, v]) => `${k}: ${parseVariationOption(v).label}`)
-      .join(', ');
-
+    if (outOfStock) {
+      toast.error('প্রোডাক্টটি স্টকে নেই');
+      return;
+    }
     const text = `আসসালামু আলাইকুম! আমি এই প্রোডাক্টটি অর্ডার করতে চাই:
 📦 *${product.name}*
-${selectedVarsText ? `🎨 ভেরিয়েশন: ${selectedVarsText}\n` : ''}💰 মূল্য: ৳${finalPrice.toLocaleString('bn-BD')} (পরিমাণ: ${qty})
-🔗 লিঙ্ক: ${window.location.href}`;
+${variationsString ? `🎨 অপশন: ${variationsString}\n` : ''}💰 মূল্য: ৳${finalPrice} (পরিমাণ: ${qty})
+🔗 লিংক: ${window.location.href}`;
 
-    const cleanNum = (whatsappNumber || '01700000000').replace(/\D/g, '');
-    const formattedNum = cleanNum.startsWith('88') ? cleanNum : cleanNum.startsWith('0') ? `88${cleanNum}` : `880${cleanNum}`;
+    const cleanNum = (whatsappNumber || '01837639776').replace(/\D/g, '');
+    const formattedNum = cleanNum.startsWith('88')
+      ? cleanNum
+      : cleanNum.startsWith('0')
+      ? `88${cleanNum}`
+      : `880${cleanNum}`;
     window.open(`https://wa.me/${formattedNum}?text=${encodeURIComponent(text)}`, '_blank');
   };
 
+  const rawDescription =
+    product.description ||
+    'প্রিমিয়াম কোয়ালিটির ফ্যাশন ও লাইফস্টাইল পণ্য। নিখুঁত ফিনিশিং, আরামদায়ক ব্যবহার এবং দীর্ঘস্থায়ী মানের নিশ্চয়তা।';
+  const plainDescLength = rawDescription.replace(/<[^>]+>/g, '').length;
+  const needsCollapse = plainDescLength > 260;
+
   return (
-    <div className="py-16 px-6 max-w-7xl mx-auto min-h-screen text-gray-900">
-      <SEO 
-        title={product.name} 
-        description={product.description || product.name} 
+    <div className="py-5 sm:py-10 px-3 sm:px-6 max-w-7xl mx-auto min-h-screen text-ink">
+      <SEO
+        title={product.name}
+        description={rawDescription.replace(/<[^>]+>/g, '').slice(0, 160)}
         image={formatImageUrl(product.image)}
-        url={`https://dulhanbd.com/product/${product.id}`}
+        url={canonicalUrl}
         jsonLd={{
-          "@context": "https://schema.org",
-          "@type": "Product",
-          "name": product.name,
-          "image": product.image,
-          "description": product.description || product.name,
-          "sku": product.id,
-          "offers": {
-            "@type": "Offer",
-            "url": `https://dulhanbd.com/product/${product.id}`,
-            "priceCurrency": "BDT",
-            "price": product.price,
-            "availability": product.inStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock"
-          }
+          '@context': 'https://schema.org',
+          '@type': 'Product',
+          name: product.name,
+          image: formatImageUrl(product.image),
+          description: rawDescription.replace(/<[^>]+>/g, ''),
+          sku: product.id,
+          brand: { '@type': 'Brand', name: 'Dulhan BD' },
+          offers: {
+            '@type': 'Offer',
+            url: canonicalUrl,
+            priceCurrency: 'BDT',
+            price: finalPrice,
+            availability: outOfStock
+              ? 'https://schema.org/OutOfStock'
+              : 'https://schema.org/InStock',
+          },
         }}
       />
-      <div className="bg-white rounded-3xl border border-gray-200 shadow-sm overflow-hidden flex flex-col md:flex-row">
-        <div className="md:w-1/2 bg-gray-50 flex flex-col">
-          <div className="relative aspect-square overflow-hidden bg-gray-100 flex items-center justify-center">
-            <img src={formatImageUrl(activeImage)} alt={product.name} className="w-full h-full object-cover transition-all duration-500" />
-            {product.badge && <span className="absolute top-6 left-6 bg-white/90 backdrop-blur text-brand px-3 py-1 rounded-full text-xs font-bold z-10 shadow-sm">{product.badge}</span>}
+
+      {/* Breadcrumb */}
+      <nav className="flex items-center gap-2 text-xs text-muted mb-4 overflow-x-auto whitespace-nowrap">
+        <Link to="/" className="hover:text-brand">
+          হোম
+        </Link>
+        <span>/</span>
+        <Link to="/shop" className="hover:text-brand">
+          সব প্রোডাক্ট
+        </Link>
+        {product.category && (
+          <>
+            <span>/</span>
+            <Link
+              to={`/shop?category=${encodeURIComponent(product.category)}`}
+              className="hover:text-brand"
+            >
+              {product.category}
+            </Link>
+          </>
+        )}
+      </nav>
+
+      {/* Main Product Container */}
+      <div className="bg-surface rounded-lg border border-border-subtle overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+        {/* Left: Product Gallery */}
+        <div className="lg:col-span-6 bg-canvas border-b lg:border-b-0 lg:border-r border-border-subtle flex flex-col">
+          <div className="relative aspect-square overflow-hidden bg-surface flex items-center justify-center">
+            <img
+              src={formatImageUrl(activeImage || product.image)}
+              alt={product.name}
+              referrerPolicy="no-referrer"
+              className={`w-full h-full object-cover ${outOfStock ? 'opacity-70 grayscale-[25%]' : ''}`}
+            />
+            {outOfStock ? (
+              <span className="absolute top-3 left-3 bg-ink text-white px-2.5 py-1 rounded-sm text-xs font-semibold">
+                স্টক আউট
+              </span>
+            ) : product.badge ? (
+              <span className="absolute top-3 left-3 bg-brand text-white px-2.5 py-1 rounded-sm text-xs font-semibold">
+                {product.badge}
+              </span>
+            ) : null}
           </div>
-          
-          {(product.gallery && product.gallery.length > 0) && (
-            <div className="p-4 flex gap-3 overflow-x-auto bg-white border-t border-gray-100">
-              <button 
-                onClick={() => setActiveImage(product.image)}
-                className={`w-20 h-20 rounded-lg overflow-hidden border-2 flex-shrink-0 transition-all ${activeImage === product.image ? 'border-brand' : 'border-transparent'}`}
-              >
-                <img src={formatImageUrl(product.image)} className="w-full h-full object-cover" />
-              </button>
-              {product.gallery.map((img: string, idx: number) => (
-                <button 
-                  key={idx}
-                  onClick={() => setActiveImage(img)}
-                  className={`w-20 h-20 rounded-lg overflow-hidden border-2 flex-shrink-0 transition-all ${activeImage === img ? 'border-brand' : 'border-transparent'}`}
-                >
-                  <img src={formatImageUrl(img)} className="w-full h-full object-cover" />
-                </button>
-              ))}
+
+          {galleryImages.length > 1 && (
+            <div className="p-3 flex gap-2.5 overflow-x-auto bg-surface border-t border-border-soft no-scrollbar">
+              {galleryImages.map((imgUrl: string, idx: number) => {
+                const isActiveThumb =
+                  formatImageUrl(activeImage || product.image) === imgUrl;
+                return (
+                  <button
+                    key={`${imgUrl}-${idx}`}
+                    type="button"
+                    onClick={() => handleSelectGalleryImage(imgUrl)}
+                    className={`w-16 h-16 sm:w-20 sm:h-20 rounded-md overflow-hidden border-2 shrink-0 transition-colors ${
+                      isActiveThumb
+                        ? 'border-brand ring-1 ring-brand/25'
+                        : 'border-border-subtle hover:border-brand/50'
+                    }`}
+                  >
+                    <img
+                      src={imgUrl}
+                      alt={`${product.name} ${idx + 1}`}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
+                );
+              })}
             </div>
           )}
+
+          {/* Mobile Quick-Action Bar Directly Below Product Image */}
+          <div className="lg:hidden bg-surface border-t border-border-subtle p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-baseline gap-2 tabular-nums">
+                <span className="text-xl font-bold text-ink">
+                  ৳{finalPrice.toLocaleString('en-US')}
+                </span>
+                {finalPrice < finalOriginalPrice && (
+                  <span className="text-xs text-muted line-through">
+                    ৳{finalOriginalPrice.toLocaleString('en-US')}
+                  </span>
+                )}
+              </div>
+              <span
+                className={`text-xs font-semibold px-2 py-0.5 rounded-sm tabular-nums ${
+                  outOfStock
+                    ? 'bg-terracotta/10 text-terracotta'
+                    : 'bg-accent text-brand'
+                }`}
+              >
+                {outOfStock
+                  ? 'স্টক আউট'
+                  : `স্টকে আছে${typeof product.stock === 'number' ? ` (${product.stock})` : ''}`}
+              </span>
+            </div>
+
+            {!outOfStock && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleAddToCart(false)}
+                  className="flex-1 py-2.5 px-3 rounded-md bg-accent hover:bg-accent-hover text-brand text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  <ShoppingBag size={15} /> কার্টে নিন
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddToCart(true)}
+                  className="flex-1 py-2.5 px-3 rounded-md bg-brand hover:bg-brand-hover text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  অর্ডার করুন <ArrowRight size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleWishlist}
+                  aria-label="উইশলিস্ট"
+                  className={`p-2.5 rounded-md border ${
+                    wishlisted
+                      ? 'bg-terracotta text-white border-terracotta'
+                      : 'bg-canvas text-ink border-border-subtle'
+                  }`}
+                >
+                  <Heart size={16} className={wishlisted ? 'fill-current' : ''} />
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-        
-        <div className="md:w-1/2 p-8 md:p-12 flex flex-col justify-center relative">
-          <div className="flex justify-between items-start mb-3">
-            <div className="product-category text-brand font-bold uppercase tracking-widest text-xs">{product.category}</div>
-            <button 
+
+        {/* Right: Info, Variations & Purchase Controls */}
+        <div className="lg:col-span-6 p-5 sm:p-8 flex flex-col">
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <span className="text-xs font-semibold text-brand uppercase tracking-wider">
+              {product.category || 'Fashion'}
+            </span>
+            <button
+              type="button"
               onClick={handleCopyLink}
-              className="p-2 bg-gray-50 hover:bg-brand/10 text-gray-500 hover:text-brand rounded-full transition-colors flex items-center justify-center cursor-pointer"
-              title="লিংক কপি করুন"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border-subtle bg-canvas hover:border-brand/40 text-xs font-medium text-muted hover:text-brand transition-colors"
             >
-              <Share2 size={18} />
+              <Share2 size={14} /> শেয়ার করুন
             </button>
           </div>
-          <h1 className="product-name text-3xl md:text-5xl font-black mb-4">{product.name}</h1>
-          
-          <div className="flex items-center gap-2 mb-6">
-            <span className="text-yellow-500 text-lg">{'★'.repeat(Math.floor(product.rating || 5))}</span>
+
+          <h1 className="text-2xl sm:text-3xl font-bold text-ink leading-snug mb-3">
+            {product.name}
+          </h1>
+
+          <div className="flex flex-wrap items-center gap-4 text-xs sm:text-sm mb-5 pb-4 border-b border-border-soft">
+            <div className="flex items-center gap-1.5 text-gold font-semibold tabular-nums">
+              <span>{'★'.repeat(Math.max(1, Math.min(5, Math.floor(product.rating || 5))))}</span>
+              <span className="text-muted font-normal">
+                ({reviews.length > 0 ? `${reviews.length} টি রিভিউ` : 'ভেরিফায়েড কোয়ালিটি'})
+              </span>
+            </div>
+            <span
+              className={`font-semibold tabular-nums ${
+                outOfStock ? 'text-terracotta' : 'text-brand'
+              }`}
+            >
+              {outOfStock
+                ? 'বর্তমানে স্টক আউট'
+                : `স্টকে আছে (${product.stock ?? 'পর্যাপ্ত'})`}
+            </span>
           </div>
-          
-          <div className="flex flex-wrap items-center gap-4 mb-8">
-            <span className="text-4xl font-extrabold text-gray-900 transition-all">
-              ৳ {finalPrice.toLocaleString('bn-BD')}
+
+          {/* Price */}
+          <div className="flex flex-wrap items-baseline gap-3 mb-6 tabular-nums">
+            <span className="text-3xl font-bold text-ink">
+              ৳{finalPrice.toLocaleString('en-US')}
             </span>
             {finalPrice < finalOriginalPrice && (
-              <span className="text-xl text-gray-400 line-through transition-all">৳ {finalOriginalPrice.toLocaleString('bn-BD')}</span>
-            )}
-            {finalPrice < finalOriginalPrice && (
-              <span className="bg-brand/10 text-brand px-3 py-1 rounded-full text-sm font-bold">
-                Save {Math.round(((finalOriginalPrice - finalPrice) / finalOriginalPrice) * 100)}%
-              </span>
+              <>
+                <span className="text-base text-muted line-through">
+                  ৳{finalOriginalPrice.toLocaleString('en-US')}
+                </span>
+                <span className="bg-terracotta text-white px-2 py-0.5 rounded-sm text-xs font-semibold">
+                  {Math.round(((finalOriginalPrice - finalPrice) / finalOriginalPrice) * 100)}% ছাড়
+                </span>
+              </>
             )}
           </div>
 
-          <div className="text-gray-600 leading-relaxed mb-6 prose prose-sm sm:prose-base max-w-none text-left" dangerouslySetInnerHTML={{ __html: product.description || "এটি একটি প্রিমিয়াম কোয়ালিটির চমৎকার প্রোডাক্ট। আপনার দৈনন্দিন কাজকে আরও সহজ এবং স্টাইলিশ করে তুলতে এর জুড়ি মেলা ভার। খুব সহজেই ব্যবহারযোগ্য এবং দীর্ঘস্থায়ী।" }}>
-          </div>
-
+          {/* Style / Color / Size Variations */}
           {productVariations.length > 0 && (
-            <div className="mb-8 space-y-4">
-              {productVariations.map((v: any, idx: number) => (
+            <div className="mb-6 space-y-4">
+              {productVariations.map((v, idx: number) => (
                 <div key={idx}>
-                  <label className="block text-sm font-bold text-gray-900 mb-3 uppercase tracking-wider">
-                    {v.name} নির্বাচন করুন <span className="text-brand">*</span>
+                  <label className="block text-xs sm:text-sm font-bold text-ink mb-2">
+                    {v.name} নির্বাচন করুন <span className="text-terracotta">*</span>
                   </label>
-                  <div className="flex flex-wrap gap-3">
+                  <div className="flex flex-wrap gap-2">
                     {v.options.map((option: string) => {
                       const parsedOpt = parseVariationOption(option);
+                      const isSelected = activeVariations[v.name] === option;
+                      const optImg = getOptionImage(v, option);
                       return (
-                      <button
-                        key={option}
-                        onClick={() => setSelectedVariations({...activeVariations, [v.name]: option})}
-                        className={`px-5 py-2 rounded-xl border-2 font-bold transition-all flex flex-col items-center ${activeVariations[v.name] === option ? 'border-brand text-brand bg-accent/5 shadow-sm' : 'border-gray-200 text-gray-600 hover:border-gray-300 hover:bg-gray-50'}`}
-                      >
-                        <span>{parsedOpt.label}</span>
-                        {parsedOpt.priceDiff !== 0 && (
-                           <span className="text-[10px] font-normal opacity-80 mt-0.5">
-                             {parsedOpt.priceDiff > 0 ? '+' : ''}৳ {parsedOpt.priceDiff.toLocaleString('bn-BD')}
-                           </span>
-                        )}
-                      </button>
-                    )})}
+                        <button
+                          key={option}
+                          type="button"
+                          onClick={() => handleSelectVariation(v.name, option)}
+                          className={`inline-flex items-center gap-2 px-3 py-2 rounded-md border text-xs sm:text-sm font-semibold transition-colors tabular-nums ${
+                            isSelected
+                              ? 'border-brand bg-accent text-brand'
+                              : 'border-border-subtle bg-surface text-ink hover:border-brand/40'
+                          }`}
+                        >
+                          {optImg && (
+                            <img
+                              src={optImg}
+                              alt={parsedOpt.label}
+                              referrerPolicy="no-referrer"
+                              className="w-6 h-6 rounded-sm object-cover border border-border-soft shrink-0"
+                            />
+                          )}
+                          <span>{parsedOpt.label}</span>
+                          {parsedOpt.priceDiff !== 0 && (
+                            <span className="text-[11px] opacity-80">
+                              ({parsedOpt.priceDiff > 0 ? '+' : ''}৳{parsedOpt.priceDiff})
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               ))}
             </div>
           )}
 
-          <div className="flex flex-wrap gap-4 mb-8">
-             {!inCart && (
-             <div className="flex items-center bg-gray-50 rounded-xl border border-gray-200 p-1">
-                <button onClick={() => setQty(Math.max(1, qty - 1))} className="w-12 h-12 flex items-center justify-center hover:text-brand">-</button>
-                <div className="w-12 text-center font-bold text-lg">{qty}</div>
-                <button onClick={() => setQty(qty + 1)} className="w-12 h-12 flex items-center justify-center hover:text-brand">+</button>
-             </div>
-             )}
-             
-             {inCart ? (
-               <Link 
-                 to="/checkout"
-                 className="flex-1 bg-brand hover:bg-brand-hover text-white rounded-xl font-bold flex items-center justify-center gap-2 px-6 py-4 shadow-sm transition-all"
-               >
-                 অর্ডার করুন
-               </Link>
-             ) : (
-               <>
-                 <button 
-                   onClick={() => handleAddToCart(false)}
-                   className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-900 rounded-xl font-bold flex items-center justify-center gap-2 px-6 py-4 shadow-sm transition-all"
-                 >
-                    <ShoppingBag size={20} />
-                    কার্টে যোগ করুন
-                 </button>
-                 <button 
-                   onClick={() => handleAddToCart(true)}
-                   className="flex-1 bg-brand hover:bg-brand-hover text-white rounded-xl font-bold flex items-center justify-center gap-2 px-6 py-4 shadow-sm transition-all"
-                 >
-                    অর্ডার করুন
-                 </button>
-               </>
-             )}
-             
-             <button className="w-14 h-14 bg-gray-50 border border-gray-200 rounded-xl flex items-center justify-center text-gray-400 hover:text-brand hover:bg-gray-100 transition-colors">
-                <Heart size={24} />
-             </button>
+          {/* Desktop / Main CTA Bar */}
+          <div className="flex flex-wrap items-center gap-3 mb-6">
+            {!outOfStock && !inCart && (
+              <div className="flex items-center bg-canvas rounded-md border border-border-subtle">
+                <button
+                  type="button"
+                  onClick={() => setQty((q) => Math.max(1, q - 1))}
+                  className="w-10 h-11 flex items-center justify-center text-ink hover:text-brand"
+                >
+                  <Minus size={16} />
+                </button>
+                <span className="w-10 text-center font-bold text-sm tabular-nums">{qty}</span>
+                <button
+                  type="button"
+                  onClick={() => setQty((q) => q + 1)}
+                  className="w-10 h-11 flex items-center justify-center text-ink hover:text-brand"
+                >
+                  <Plus size={16} />
+                </button>
+              </div>
+            )}
+
+            {outOfStock ? (
+              <button
+                type="button"
+                disabled
+                className="flex-1 py-3 px-5 rounded-md bg-canvas text-muted border border-border-subtle font-bold text-sm cursor-not-allowed"
+              >
+                বর্তমানে স্টক আউট — অর্ডার করা যাচ্ছে না
+              </button>
+            ) : inCart ? (
+              <Link
+                to="/checkout"
+                className="flex-1 bg-brand hover:bg-brand-hover text-white rounded-md font-bold text-sm flex items-center justify-center gap-2 px-6 py-3 transition-colors"
+              >
+                চেকআউট পেজে যান <ArrowRight size={16} />
+              </Link>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleAddToCart(false)}
+                  className="flex-1 bg-accent hover:bg-accent-hover text-brand rounded-md font-bold text-sm flex items-center justify-center gap-2 px-5 py-3 transition-colors whitespace-nowrap"
+                >
+                  <ShoppingBag size={17} /> কার্টে যোগ করুন
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddToCart(true)}
+                  className="flex-1 bg-brand hover:bg-brand-hover text-white rounded-md font-bold text-sm flex items-center justify-center gap-2 px-5 py-3 transition-colors whitespace-nowrap"
+                >
+                  অর্ডার করুন <ArrowRight size={16} />
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={handleToggleWishlist}
+              aria-label="উইশলিস্ট"
+              className={`w-11 h-11 rounded-md border flex items-center justify-center transition-colors ${
+                wishlisted
+                  ? 'bg-terracotta text-white border-terracotta'
+                  : 'bg-canvas border-border-subtle text-muted hover:text-terracotta'
+              }`}
+            >
+              <Heart size={19} className={wishlisted ? 'fill-current' : ''} />
+            </button>
           </div>
-          
-          <div className="border-t border-gray-100 pt-6 mt-auto">
-            <div className="grid grid-cols-2 gap-4 text-sm text-gray-600">
-              <div><span className="font-bold text-gray-900">স্টক:</span> {product.stock > 0 ? `${product.stock} টি আছে` : 'স্টক আউট'}</div>
-              <div><span className="font-bold text-gray-900">ডেলিভারি:</span> ২-৩ দিন</div>
+
+          {/* WhatsApp Direct Order */}
+          {!outOfStock && (
+            <button
+              type="button"
+              onClick={handleWhatsAppOrder}
+              className="w-full mb-6 bg-[#25D366] hover:bg-[#1EB958] text-white rounded-md font-bold text-sm flex items-center justify-center gap-2 py-3 px-5 transition-colors"
+            >
+              <span>WhatsApp-এ সরাসরি অর্ডার করুন</span>
+            </button>
+          )}
+
+          {/* Delivery & Payment Highlights */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-md bg-canvas border border-border-subtle text-xs mb-6">
+            <div className="flex items-center gap-2.5">
+              <Truck size={16} className="text-brand shrink-0" />
+              <span>
+                {product.freeDelivery
+                  ? 'এই প্রোডাক্টে সারা দেশে ফ্রি ডেলিভারি'
+                  : '২-৩ দিনের মধ্যে সারা দেশে হোম ডেলিভারি'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2.5 tabular-nums">
+              <ShieldCheck size={16} className="text-terracotta shrink-0" />
+              <span>
+                বিকাশে পেমেন্টে{' '}
+                {product.customBkashDiscount > 0
+                  ? product.customBkashDiscount
+                  : siteSettings.bkashDiscountPercentage ?? 10}
+                % ছাড় ও ক্যাশ অন ডেলিভারি
+              </span>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleWhatsAppOrder}
-            className="w-full mt-6 bg-[#25D366] hover:bg-[#20ba5a] text-white rounded-xl font-bold flex items-center justify-center gap-2 py-3.5 px-6 shadow-md hover:shadow-lg transition-all cursor-pointer"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" fill="currentColor" viewBox="0 0 16 16">
-              <path d="M13.601 2.326A7.854 7.854 0 0 0 7.994 0C3.627 0 .068 3.558.064 7.926c0 1.399.366 2.76 1.057 3.965L0 16l4.204-1.102a7.933 7.933 0 0 0 3.79.965h.004c4.368 0 7.926-3.558 7.93-7.93A7.898 7.898 0 0 0 13.6 2.326zM7.994 14.521a6.573 6.573 0 0 1-3.356-.92l-.24-.144-2.494.654.666-2.433-.156-.251a6.56 6.56 0 0 1-1.007-3.505c0-3.626 2.957-6.584 6.591-6.584a6.56 6.56 0 0 1 4.66 1.931 6.557 6.557 0 0 1 1.928 4.66c-.004 3.639-2.961 6.592-6.592 6.592zm3.615-4.934c-.197-.099-1.17-.578-1.353-.646-.182-.065-.315-.099-.445.099-.133.197-.513.646-.627.775-.114.133-.232.148-.43.05-.197-.1-.836-.308-1.592-.985-.59-.525-.985-1.175-1.103-1.372-.114-.198-.011-.304.088-.403.087-.088.197-.232.296-.346.1-.114.133-.198.198-.33.065-.134.034-.248-.015-.347-.05-.099-.445-1.076-.612-1.47-.16-.389-.323-.335-.445-.34-.114-.007-.247-.007-.38-.007a.729.729 0 0 0-.529.247c-.182.198-.691.677-.691 1.654 0 .977.71 1.916.81 2.049.098.133 1.394 2.132 3.383 2.992.47.205.84.326 1.129.418.475.152.904.129 1.246.08.38-.058 1.171-.48 1.338-.943.164-.464.164-.86.114-.943-.049-.084-.182-.133-.38-.232z"/>
-            </svg>
-            <span>WhatsApp-এ সরাসরি অর্ডার করুন</span>
-          </button>
+          {/* Collapsible Description */}
+          <div className="border-t border-border-soft pt-5 mt-auto">
+            <h2 className="text-sm font-bold text-ink mb-2">প্রোডাক্টের বিস্তারিত বিবরণ</h2>
+            <div
+              className={`prose prose-sm max-w-none text-muted leading-relaxed overflow-hidden transition-all ${
+                needsCollapse && !descExpanded ? 'max-h-36 relative' : ''
+              }`}
+            >
+              <div dangerouslySetInnerHTML={{ __html: rawDescription }} />
+              {needsCollapse && !descExpanded && (
+                <div className="absolute bottom-0 left-0 right-0 h-12 bg-gradient-to-t from-surface to-transparent" />
+              )}
+            </div>
+            {needsCollapse && (
+              <button
+                type="button"
+                onClick={() => setDescExpanded((v) => !v)}
+                className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline"
+              >
+                {descExpanded ? (
+                  <>
+                    সংক্ষিপ্ত করুন <ChevronUp size={14} />
+                  </>
+                ) : (
+                  <>
+                    আরও বিস্তারিত দেখুন <ChevronDown size={14} />
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
       </div>
-      
-      {/* Reviews Section */}
-      <div className="mt-16 bg-white rounded-3xl border border-gray-200 p-8 shadow-sm">
-        <h2 className="text-2xl font-black mb-8 border-b border-gray-100 pb-4">কাস্টমার <span className="text-brand">রিভিউ</span></h2>
-        
-        <div className="grid md:grid-cols-3 gap-10">
+
+      {/* Product Reviews Section */}
+      <section className="mt-8 bg-surface rounded-lg border border-border-subtle p-5 sm:p-8">
+        <h2 className="text-xl font-bold text-ink mb-6 pb-3 border-b border-border-soft">
+          কাস্টমার রিভিউ ({reviews.length})
+        </h2>
+
+        <div className="grid md:grid-cols-3 gap-6">
           <div className="md:col-span-1">
-            <div className="bg-gray-50 rounded-2xl p-6 border border-gray-100">
-              <h3 className="font-bold text-lg mb-4 text-gray-900">আপনার মতামত দিন</h3>
+            <div className="bg-canvas rounded-md p-4 border border-border-subtle">
+              <h3 className="font-bold text-sm text-ink mb-3">আপনার মতামত দিন</h3>
               {user ? (
-                <form onSubmit={handleAddReview} className="space-y-4">
+                <form onSubmit={handleAddReview} className="space-y-3">
                   <div>
-                    <label className="block text-sm font-medium mb-1 text-gray-700">রেটিং</label>
+                    <label className="block text-xs font-medium text-muted mb-1">রেটিং</label>
                     <div className="flex gap-1">
-                      {[1, 2, 3, 4, 5].map(star => (
-                        <button 
-                          key={star} 
-                          type="button" 
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <button
+                          key={star}
+                          type="button"
                           onClick={() => setNewReviewRating(star)}
-                          className={`text-2xl focus:outline-none ${newReviewRating >= star ? 'text-yellow-500' : 'text-gray-300 hover:text-yellow-400'}`}
+                          className={`text-xl ${
+                            newReviewRating >= star ? 'text-gold' : 'text-border-subtle'
+                          }`}
                         >
                           ★
                         </button>
@@ -438,59 +847,91 @@ ${selectedVarsText ? `🎨 ভেরিয়েশন: ${selectedVarsText}\n` : ''
                     </div>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium mb-1 text-gray-700">রিভিউ <span className="text-brand">*</span></label>
-                    <textarea 
-                      required 
-                      value={newReviewText} 
-                      onChange={e => setNewReviewText(e.target.value)} 
-                      className="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 min-h-[100px] focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand transition-all" 
-                      placeholder="প্রোডাক্টটি কেমন লেগেছে? আপনার মতামত শেয়ার করুন..." 
+                    <label className="block text-xs font-medium text-muted mb-1">
+                      রিভিউ লিখুন <span className="text-terracotta">*</span>
+                    </label>
+                    <textarea
+                      required
+                      value={newReviewText}
+                      onChange={(e) => setNewReviewText(e.target.value)}
+                      className="w-full bg-surface border border-border-subtle rounded-md px-3 py-2 text-sm min-h-[90px] focus:outline-none focus:border-brand"
+                      placeholder="প্রোডাক্টটির মান ও ব্যবহার কেমন লেগেছে..."
                     />
                   </div>
-                  <button 
-                    type="submit" 
+                  <button
+                    type="submit"
                     disabled={submittingReview}
-                    className="w-full bg-brand text-white py-3 rounded-xl font-bold hover:bg-brand-hover transition-all disabled:opacity-70"
+                    className="w-full bg-brand hover:bg-brand-hover text-white py-2.5 rounded-md text-xs sm:text-sm font-semibold transition-colors disabled:opacity-60"
                   >
                     {submittingReview ? 'সাবমিট হচ্ছে...' : 'রিভিউ সাবমিট করুন'}
                   </button>
                 </form>
               ) : (
-                <div className="text-center py-6">
-                  <p className="text-gray-600 mb-4">রিভিউ দিতে লগইন করুন</p>
-                  <Link to="/login" className="inline-block bg-brand text-white px-6 py-2 rounded-lg font-bold hover:bg-brand-hover transition-all">লগইন করুন</Link>
+                <div className="text-center py-4">
+                  <p className="text-xs text-muted mb-3">রিভিউ দিতে অ্যাকাউন্টে লগইন করুন</p>
+                  <Link
+                    to="/login"
+                    className="inline-block bg-brand hover:bg-brand-hover text-white px-4 py-2 rounded-md text-xs font-semibold"
+                  >
+                    লগইন করুন
+                  </Link>
                 </div>
               )}
             </div>
           </div>
-          
-          <div className="md:col-span-2 space-y-4">
+
+          <div className="md:col-span-2 space-y-3">
             {reviews.length === 0 ? (
-              <div className="text-center py-10 bg-gray-50 rounded-2xl border border-dashed border-gray-200">
-                <span className="text-4xl block mb-2">💬</span>
-                <p className="text-gray-500">এখনো কোনো রিভিউ নেই। প্রথম রিভিউ আপনিই দিন!</p>
+              <div className="text-center py-10 bg-canvas rounded-md border border-border-subtle text-xs sm:text-sm text-muted">
+                এই প্রোডাক্টে এখনো কোনো রিভিউ যুক্ত হয়নি।
               </div>
             ) : (
               reviews.map((review) => (
-                <div key={review.id} className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm flex flex-col gap-2">
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <h4 className="font-bold text-gray-900">{review.userName}</h4>
-                      <div className="flex items-center gap-2 mt-1">
-                        <span className="text-yellow-500 text-sm">{'★'.repeat(review.rating)}{'☆'.repeat(5 - review.rating)}</span>
-                        <span className="text-xs text-gray-400">
-                          {review.createdAt?.toDate ? review.createdAt.toDate().toLocaleDateString('bn-BD', { year: 'numeric', month: 'long', day: 'numeric' }) : 'Recently'}
-                        </span>
-                      </div>
-                    </div>
+                <div
+                  key={review.id}
+                  className="bg-canvas p-4 rounded-md border border-border-subtle"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <h4 className="font-bold text-sm text-ink">{review.userName}</h4>
+                    <span className="text-[11px] text-muted">
+                      {review.createdAt?.toDate
+                        ? review.createdAt.toDate().toLocaleDateString('bn-BD')
+                        : 'সাম্প্রতিক'}
+                    </span>
                   </div>
-                  <p className="text-gray-700 leading-relaxed mt-2">{review.text}</p>
+                  <div className="text-gold text-xs mb-2 tabular-nums">
+                    {'★'.repeat(review.rating || 5)}
+                    {'☆'.repeat(Math.max(0, 5 - (review.rating || 5)))}
+                  </div>
+                  <p className="text-xs sm:text-sm text-ink leading-relaxed">{review.text}</p>
                 </div>
               ))
             )}
           </div>
         </div>
-      </div>
+      </section>
+
+      {/* Related In-Stock Products From Same Category */}
+      {relatedProducts.length > 0 && (
+        <section className="mt-10">
+          <div className="flex items-center justify-between mb-5">
+            <h2 className="text-lg sm:text-xl font-bold text-ink">
+              একই ক্যাটাগরির আরও প্রোডাক্ট
+            </h2>
+            <Link
+              to={`/shop?category=${encodeURIComponent(product.category || '')}`}
+              className="text-xs sm:text-sm font-semibold text-brand hover:underline"
+            >
+              সব দেখুন →
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
+            {relatedProducts.map((rel) => (
+              <ProductCard key={rel.id} product={rel} />
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

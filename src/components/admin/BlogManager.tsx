@@ -1,10 +1,20 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useState } from 'react';
 import { db } from '../../firebase';
-import { collection, query, orderBy, getDocs, addDoc, deleteDoc, doc, updateDoc } from 'firebase/firestore';
+import {
+  collection,
+  query,
+  orderBy,
+  getDocs,
+  addDoc,
+  deleteDoc,
+  doc,
+  updateDoc,
+} from 'firebase/firestore';
 import toast from 'react-hot-toast';
+import { Plus, X, Edit2, Trash2, Check } from 'lucide-react';
 import RichTextEditor from './RichTextEditor';
 import ImageUploader from './ImageUploader';
-
 import { formatImageUrl } from '../../utils/formatImage';
 
 export default function BlogManager() {
@@ -12,6 +22,7 @@ export default function BlogManager() {
   const [loading, setLoading] = useState(true);
   const [isAdding, setIsAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     title: '',
     excerpt: '',
@@ -23,9 +34,9 @@ export default function BlogManager() {
     try {
       const q = query(collection(db, 'blog_posts'), orderBy('createdAt', 'desc'));
       const querySnapshot = await getDocs(q);
-      const data = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      const data = querySnapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
       setPosts(data || []);
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error fetching blog posts:', error);
       toast.error('ব্লগ পোস্ট লোড করতে সমস্যা হয়েছে');
     } finally {
@@ -37,6 +48,12 @@ export default function BlogManager() {
     fetchPosts();
   }, []);
 
+  const resetForm = () => {
+    setIsAdding(false);
+    setEditingId(null);
+    setFormData({ title: '', excerpt: '', content: '', image: '' });
+  };
+
   const handleEdit = (post: any) => {
     setFormData({
       title: post.title || '',
@@ -46,15 +63,16 @@ export default function BlogManager() {
     });
     setEditingId(post.id);
     setIsAdding(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.content) {
-       toast.error('বিস্তারিত কিছু লিখুন');
-       return;
+      toast.error('বিস্তারিত কিছু লিখুন');
+      return;
     }
-    
+
     try {
       if (editingId) {
         await updateDoc(doc(db, 'blog_posts', editingId), {
@@ -71,104 +89,152 @@ export default function BlogManager() {
         });
         toast.success('নতুন ব্লগ পোস্ট যোগ করা হয়েছে');
       }
-      
-      setIsAdding(false);
-      setEditingId(null);
-      setFormData({ title: '', excerpt: '', content: '', image: '' });
+      resetForm();
       fetchPosts();
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error saving blog post:', error);
       toast.error('ব্লগ পোস্ট সেভ করতে সমস্যা হয়েছে');
     }
   };
 
   const handleDelete = async (id: string) => {
-    if(!window.confirm('আপনি কি নিশ্চিত যে এই পোস্টটি ডিলিট করতে চান?')) return;
     try {
       await deleteDoc(doc(db, 'blog_posts', id));
       toast.success('ব্লগ পোস্ট ডিলিট করা হয়েছে');
-      setPosts(posts.filter(p => p.id !== id));
-    } catch (error: any) {
+      setPosts((prev) => prev.filter((p) => p.id !== id));
+      setConfirmDeleteId(null);
+    } catch (error) {
       console.error('Error deleting post:', error);
       toast.error('ব্লগ পোস্ট ডিলিট করতে সমস্যা হয়েছে');
     }
   };
 
-  if (loading) return <div className="py-20 text-center">লোড হচ্ছে...</div>;
+  if (loading) return <div className="py-20 text-center text-muted text-sm">লোড হচ্ছে...</div>;
 
   return (
-    <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm text-gray-900">
-      <div className="flex justify-between items-center mb-6">
-        <h2 className="text-xl font-bold text-gray-900">ব্লগ ম্যানেজমেন্ট</h2>
-        <button 
-          onClick={() => {
-            setIsAdding(!isAdding);
-            if(isAdding) {
-               setEditingId(null);
-               setFormData({ title: '', excerpt: '', content: '', image: '' });
-            }
-          }} 
-          className="bg-accent text-gray-900 px-4 py-2 rounded-xl font-bold text-sm hover:bg-accent-hover transition-colors"
+    <div className="bg-surface p-5 sm:p-6 rounded-lg border border-border-subtle text-ink space-y-6">
+      <div className="flex justify-between items-center pb-4 border-b border-border-soft">
+        <h2 className="text-xl font-bold">ব্লগ ম্যানেজমেন্ট</h2>
+        <button
+          type="button"
+          onClick={() => (isAdding ? resetForm() : setIsAdding(true))}
+          className="bg-brand hover:bg-brand-hover text-white px-4 py-2 rounded-md font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 transition-colors"
         >
-          {isAdding ? 'বাতিল' : 'নতুন পোস্ট'}
+          {isAdding ? <X size={15} /> : <Plus size={15} />}
+          <span>{isAdding ? 'বাতিল' : 'নতুন পোস্ট'}</span>
         </button>
       </div>
 
       {isAdding && (
-        <form onSubmit={handleSave} className="mb-8 p-6 bg-gray-50 rounded-xl border border-gray-200 gap-4 flex flex-col">
+        <form
+          onSubmit={handleSave}
+          className="p-5 bg-canvas rounded-lg border border-border-subtle space-y-4"
+        >
           <div>
-            <label className="block text-xs text-gray-500 font-medium mb-1">পোস্টের শিরোনাম (Title)</label>
-            <input required type="text" className="w-full bg-white border border-gray-300 p-2 rounded-lg outline-none focus:ring-1 focus:ring-accent focus:border-brand" value={formData.title} onChange={e=>setFormData({...formData, title: e.target.value})} />
-          </div>
-          <div>
-             <label className="block text-xs text-gray-500 font-medium mb-1">সারসংক্ষেপ (Excerpt) - সর্বোচ্চ ১৫০ অক্ষর</label>
-             <textarea maxLength={150} required className="w-full bg-white border border-gray-300 p-2 rounded-lg outline-none h-16 focus:ring-1 focus:ring-accent focus:border-brand" value={formData.excerpt} onChange={e=>setFormData({...formData, excerpt: e.target.value})}></textarea>
-          </div>
-          <div>
-            <ImageUploader
-              value={formData.image}
-              onChange={url => setFormData({...formData, image: url})}
-              label="কভার ছবি (ইউআরএল বা সরাসরি কম্পিউটার/ফোন থেকে আপলোড)"
-              placeholder="ছবির লিংক অথবা গুগল ড্রাইভ লিংক..."
+            <label className="block text-xs font-semibold text-ink mb-1">পোস্টের শিরোনাম</label>
+            <input
+              required
+              type="text"
+              className="w-full bg-surface border border-border-subtle p-2.5 rounded-md text-sm outline-none focus:border-brand"
+              value={formData.title}
+              onChange={(e) => setFormData({ ...formData, title: e.target.value })}
             />
           </div>
           <div>
-            <label className="block text-xs text-gray-500 font-medium mb-2">বিস্তারিত (Content)</label>
-            <RichTextEditor content={formData.content} onChange={(content) => setFormData({...formData, content})} />
+            <label className="block text-xs font-semibold text-ink mb-1">
+              সারসংক্ষেপ (সর্বোচ্চ ১৫০ অক্ষর)
+            </label>
+            <textarea
+              maxLength={150}
+              required
+              className="w-full bg-surface border border-border-subtle p-2.5 rounded-md text-sm outline-none h-16 focus:border-brand"
+              value={formData.excerpt}
+              onChange={(e) => setFormData({ ...formData, excerpt: e.target.value })}
+            />
           </div>
-          <div className="mt-4">
-            <button type="submit" className="bg-brand text-white w-full py-3 rounded-lg font-bold hover:bg-brand-hover transition-colors">
-              {editingId ? 'আপডেট করুন' : 'সেভ করুন'}
-            </button>
+          <ImageUploader
+            value={formData.image}
+            onChange={(url) => setFormData({ ...formData, image: url })}
+            label="কভার ছবি (ইউআরএল বা ফাইল আপলোড)"
+          />
+          <div>
+            <label className="block text-xs font-semibold text-ink mb-1.5">বিস্তারিত বিবরণ</label>
+            <RichTextEditor
+              content={formData.content}
+              onChange={(content) => setFormData({ ...formData, content })}
+            />
           </div>
+          <button
+            type="submit"
+            className="bg-brand hover:bg-brand-hover text-white w-full py-2.5 rounded-md font-bold text-sm transition-colors"
+          >
+            {editingId ? 'আপডেট করুন' : 'সেভ করুন'}
+          </button>
         </form>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {posts.map(post => (
-          <div key={post.id} className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm hover:shadow-md transition-shadow relative">
-             <div className="aspect-video bg-gray-100 relative group">
-               {post.image ? (
-                 <img src={formatImageUrl(post.image)} className="w-full h-full object-cover" />
-               ) : (
-                 <div className="w-full h-full flex items-center justify-center text-gray-400">কোনো ছবি নেই</div>
-               )}
-               <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-3">
-                 <button onClick={() => handleEdit(post)} className="bg-white text-gray-900 px-3 py-1.5 rounded-lg text-sm font-bold shadow">এডিট</button>
-                 <button onClick={() => handleDelete(post.id)} className="bg-red-500 text-white px-3 py-1.5 rounded-lg text-sm font-bold shadow">ডিলিট</button>
-               </div>
-             </div>
-             <div className="p-4">
-               <div className="text-xs text-gray-500 mb-1">
-                 {post.createdAt?.toDate ? post.createdAt.toDate().toLocaleDateString('bn-BD') : ''}
-               </div>
-               <h3 className="font-bold text-gray-900 mb-2 line-clamp-2">{post.title}</h3>
-               <p className="text-sm text-gray-600 line-clamp-2">{post.excerpt}</p>
-             </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {posts.map((post) => (
+          <div
+            key={post.id}
+            className="bg-canvas rounded-lg border border-border-subtle overflow-hidden flex flex-col justify-between"
+          >
+            <div>
+              <div className="aspect-video bg-surface">
+                {post.image ? (
+                  <img
+                    src={formatImageUrl(post.image)}
+                    alt={post.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-muted text-xs">
+                    কোনো ছবি নেই
+                  </div>
+                )}
+              </div>
+              <div className="p-4">
+                <div className="text-[11px] text-muted mb-1">
+                  {post.createdAt?.toDate ? post.createdAt.toDate().toLocaleDateString('bn-BD') : ''}
+                </div>
+                <h3 className="font-bold text-sm text-ink mb-1.5 line-clamp-2">{post.title}</h3>
+                <p className="text-xs text-muted line-clamp-2">{post.excerpt}</p>
+              </div>
+            </div>
+
+            <div className="px-4 pb-4 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleEdit(post)}
+                className="flex-1 py-1.5 rounded-md bg-surface border border-border-subtle text-xs font-semibold text-ink hover:text-brand inline-flex items-center justify-center gap-1"
+              >
+                <Edit2 size={13} /> এডিট
+              </button>
+              {confirmDeleteId === post.id ? (
+                <button
+                  type="button"
+                  onClick={() => handleDelete(post.id)}
+                  className="px-3 py-1.5 rounded-md bg-terracotta text-white text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <Check size={13} /> নিশ্চিত
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(post.id)}
+                  className="p-1.5 rounded-md bg-surface border border-border-subtle text-terracotta hover:bg-terracotta hover:text-white"
+                >
+                  <Trash2 size={14} />
+                </button>
+              )}
+            </div>
           </div>
         ))}
       </div>
-      {posts.length === 0 && !isAdding && <div className="text-center text-gray-500 py-10">কোনো ব্লগ পোস্ট নেই</div>}
+      {posts.length === 0 && !isAdding && (
+        <div className="text-center text-muted py-10 text-sm">কোনো ব্লগ পোস্ট নেই</div>
+      )}
     </div>
   );
 }
