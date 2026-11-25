@@ -25,6 +25,10 @@ import {
   parseVariationOption,
   getOptionImage,
 } from '../../utils/variationUtils';
+import {
+  generateEnglishSlug,
+  ensureUniqueProductSlug,
+} from '../../utils/slugify';
 
 export default function ProductsManager() {
   const { categories } = useData();
@@ -36,8 +40,12 @@ export default function ProductsManager() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  const [slugTouched, setSlugTouched] = useState(false);
+  const [migratingSlugs, setMigratingSlugs] = useState(false);
+
   const [formData, setFormData] = useState({
     name: '',
+    slug: '',
     category: displayCategories[0]?.name || 'Winter Collection',
     subCategory: displayCategories[0]?.subCategories?.[0]?.name || 'Kashmiri Sweater',
     price: 0,
@@ -91,9 +99,11 @@ export default function ProductsManager() {
   const resetForm = () => {
     setIsAdding(false);
     setEditingId(null);
+    setSlugTouched(false);
     const defaultCat = displayCategories[0];
     setFormData({
       name: '',
+      slug: '',
       category: defaultCat?.name || 'Winter Collection',
       subCategory: defaultCat?.subCategories?.[0]?.name || 'Kashmiri Sweater',
       price: 0,
@@ -146,8 +156,30 @@ export default function ProductsManager() {
       .filter((v) => v.options.length > 0);
 
     const stockNum = Number(formData.stock || 0);
+    const desiredRawSlug = formData.slug.trim() || formData.name.trim();
+    const finalSlug = ensureUniqueProductSlug(desiredRawSlug, products, editingId || undefined);
+
+    const existingProduct = editingId ? products.find((p) => p.id === editingId) : null;
+    const prevLegacySlugs: string[] = Array.isArray(existingProduct?.legacySlugs)
+      ? existingProduct.legacySlugs.filter((s: any) => typeof s === 'string' && s.trim())
+      : [];
+    const nextLegacySlugs = Array.from(
+      new Set(
+        [
+          ...prevLegacySlugs,
+          ...(existingProduct?.slug && existingProduct.slug !== finalSlug
+            ? [existingProduct.slug]
+            : []),
+        ]
+          .map((s) => s.trim().toLowerCase())
+          .filter((s) => s && s !== finalSlug)
+      )
+    );
+
     const productPayload: any = {
       name: formData.name.trim(),
+      slug: finalSlug,
+      ...(nextLegacySlugs.length > 0 ? { legacySlugs: nextLegacySlugs } : {}),
       category: formData.category.trim(),
       subCategory: formData.subCategory.trim(),
       price: Number(formData.price || 0),
@@ -188,9 +220,43 @@ export default function ProductsManager() {
     }
   };
 
+  const handleBackfillSlugs = async () => {
+    const missing = products.filter((p) => !p.slug || !String(p.slug).trim());
+    if (missing.length === 0) {
+      toast.success('সব প্রোডাক্টে ইতোমধ্যেই SEO Slug রয়েছে!');
+      return;
+    }
+
+    setMigratingSlugs(true);
+    try {
+      const workingList = products.map((p) => ({ ...p }));
+      let updatedCount = 0;
+
+      for (const item of workingList) {
+        if (item.slug && String(item.slug).trim()) continue;
+        const nextSlug = ensureUniqueProductSlug(item.name || 'product', workingList, item.id);
+        item.slug = nextSlug;
+        await updateDoc(doc(db, 'products', item.id), {
+          slug: nextSlug,
+          updatedAt: new Date(),
+        });
+        updatedCount += 1;
+      }
+
+      toast.success(`${updatedCount}টি প্রোডাক্টে পরিষ্কার SEO Slug সেট করা হয়েছে!`);
+      fetchProducts();
+    } catch (error: any) {
+      logFirestoreError(error, OperationType.UPDATE, 'products');
+      toast.error('Slug আপডেট করতে সমস্যা হয়েছে');
+    } finally {
+      setMigratingSlugs(false);
+    }
+  };
+
   const startEditing = (p: any) => {
     setEditingId(p.id);
     setIsAdding(true);
+    setSlugTouched(Boolean(p.slug));
     let variationsArr = p.variations || [];
     if ((!variationsArr || variationsArr.length === 0) && p.variationType && p.variationType !== 'none') {
       variationsArr = [
@@ -208,6 +274,7 @@ export default function ProductsManager() {
 
     setFormData({
       name: p.name || '',
+      slug: p.slug || generateEnglishSlug(p.name || '', 'product'),
       category: p.category || displayCategories[0]?.name || 'Winter Collection',
       subCategory: p.subCategory || '',
       price: p.price || 0,
@@ -288,23 +355,39 @@ export default function ProductsManager() {
 
   if (loading) return <div className="py-20 text-center text-muted text-sm">লোড হচ্ছে...</div>;
 
+  const missingSlugCount = products.filter((p) => !p.slug || !String(p.slug).trim()).length;
+
   return (
     <div className="bg-surface p-5 sm:p-6 rounded-lg border border-border-subtle text-ink space-y-6">
-      <div className="flex justify-between items-center pb-4 border-b border-border-soft">
+      <div className="flex flex-wrap justify-between items-center gap-3 pb-4 border-b border-border-soft">
         <div>
           <h2 className="text-xl font-bold text-ink">সকল প্রোডাক্ট ({products.length})</h2>
           <p className="text-xs text-muted mt-0.5">
-            Winter Collection, Sub-Category, Featured / New Arrivals ও গুগল ড্রাইভ ইমেজ পরিচালনা করুন।
+            Winter Collection, Sub-Category, SEO URL Slug ও গুগল ড্রাইভ ইমেজ পরিচালনা করুন।
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => (isAdding ? resetForm() : setIsAdding(true))}
-          className="bg-brand hover:bg-brand-hover text-white px-4 py-2 rounded-md font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 transition-colors"
-        >
-          {isAdding ? <X size={15} /> : <Plus size={15} />}
-          <span>{isAdding ? 'বাতিল' : 'নতুন প্রোডাক্ট'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {missingSlugCount > 0 && (
+            <button
+              type="button"
+              onClick={handleBackfillSlugs}
+              disabled={migratingSlugs}
+              className="bg-accent hover:bg-accent-hover text-brand border border-brand/25 px-3 py-2 rounded-md font-bold text-xs transition-colors disabled:opacity-60"
+            >
+              {migratingSlugs
+                ? 'Slug আপডেট হচ্ছে...'
+                : `পুরোনো ${missingSlugCount}টি প্রোডাক্টে SEO Slug সেট করুন`}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => (isAdding ? resetForm() : setIsAdding(true))}
+            className="bg-brand hover:bg-brand-hover text-white px-4 py-2 rounded-md font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 transition-colors"
+          >
+            {isAdding ? <X size={15} /> : <Plus size={15} />}
+            <span>{isAdding ? 'বাতিল' : 'নতুন প্রোডাক্ট'}</span>
+          </button>
+        </div>
       </div>
 
       {isAdding && (
@@ -321,9 +404,68 @@ export default function ProductsManager() {
               type="text"
               className="w-full bg-surface border border-border-subtle p-2.5 rounded-md text-sm outline-none focus:border-brand"
               value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              onChange={(e) => {
+                const nextName = e.target.value;
+                setFormData((prev) => ({
+                  ...prev,
+                  name: nextName,
+                  slug: slugTouched ? prev.slug : generateEnglishSlug(nextName, 'product'),
+                }));
+              }}
               placeholder="যেমন: Soft Blush Kashmiri Wool Sweater"
             />
+          </div>
+
+          <div className="md:col-span-2">
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs text-ink font-semibold">
+                SEO Product URL Slug (ইংরেজি ছোট হাতের অক্ষর ও হাইফেন)
+              </label>
+              {slugTouched && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSlugTouched(false);
+                    setFormData((prev) => ({
+                      ...prev,
+                      slug: generateEnglishSlug(prev.name, 'product'),
+                    }));
+                  }}
+                  className="text-[11px] font-semibold text-brand hover:underline"
+                >
+                  নাম থেকে অটো তৈরি করুন
+                </button>
+              )}
+            </div>
+            <div className="flex items-center bg-surface border border-border-subtle rounded-md overflow-hidden focus-within:border-brand">
+              <span className="px-3 py-2.5 text-xs text-muted bg-canvas border-r border-border-subtle select-none whitespace-nowrap">
+                dulhanbd.com/product/
+              </span>
+              <input
+                type="text"
+                className="flex-1 bg-surface p-2.5 text-sm outline-none font-mono"
+                value={formData.slug}
+                onChange={(e) => {
+                  setSlugTouched(true);
+                  setFormData({
+                    ...formData,
+                    slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-'),
+                  });
+                }}
+                onBlur={() => {
+                  if (formData.slug) {
+                    setFormData((prev) => ({
+                      ...prev,
+                      slug: generateEnglishSlug(prev.slug, 'product'),
+                    }));
+                  }
+                }}
+                placeholder="yellow-black-white-stripe-pants"
+              />
+            </div>
+            <p className="text-[11px] text-muted mt-1">
+              নাম বা স্লাগ পরিবর্তন করলেও পুরোনো শেয়ার করা লিংক অটোমেটিক নতুন URL-এ রিডাইরেক্ট হবে।
+            </p>
           </div>
 
           <div>
@@ -774,8 +916,11 @@ export default function ProductsManager() {
                 <div className="text-[11px] font-medium text-muted truncate">
                   {p.subCategory ? `${p.category} · ${p.subCategory}` : p.category}
                 </div>
-                <div className="font-bold text-sm text-ink truncate mb-1" title={p.name}>
+                <div className="font-bold text-sm text-ink truncate mb-0.5" title={p.name}>
                   {p.name}
+                </div>
+                <div className="text-[11px] text-muted font-mono truncate mb-1">
+                  /product/{p.slug || `${generateEnglishSlug(p.name || '', 'product')}/${p.id}`}
                 </div>
                 <div className="flex items-baseline gap-2 tabular-nums">
                   <span className="text-brand font-bold text-sm">৳{p.price}</span>

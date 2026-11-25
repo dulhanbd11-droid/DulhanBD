@@ -9,7 +9,6 @@ import TextAlign from '@tiptap/extension-text-align';
 import { TextStyle } from '@tiptap/extension-text-style';
 import Color from '@tiptap/extension-color';
 import Highlight from '@tiptap/extension-highlight';
-import { formatImageUrl } from '../../utils/formatImage';
 import { 
   Bold, Italic, Strikethrough, Underline as UnderlineIcon, 
   Heading1, Heading2, List, ListOrdered, Quote, 
@@ -81,51 +80,10 @@ const MenuBar = ({ editor }: { editor: any }) => {
     return null;
   }
 
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
-
   const addImage = () => {
-    fileInputRef.current?.click();
-  };
-
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    try {
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        const rawDataUrl = event.target?.result as string;
-        try {
-          const res = await fetch('/api/upload', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ image: rawDataUrl, name: file.name })
-          });
-          if (res.ok) {
-            const json = await res.json();
-            if (json.url) {
-              editor.chain().focus().setImage({ src: json.url }).run();
-              return;
-            }
-          }
-        } catch (e) {
-          console.warn('Upload endpoint failed, using data url fallback', e);
-        }
-        editor.chain().focus().setImage({ src: rawDataUrl }).run();
-      };
-      reader.readAsDataURL(file);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      if (e.target) e.target.value = '';
-    }
-  };
-
-  const addImageUrlPrompt = () => {
-    const rawUrl = window.prompt('ছবি লিংক বা গুগল ড্রাইভ লিংক দিন:');
-    if (rawUrl) {
-      const formatted = formatImageUrl(rawUrl);
-      editor.chain().focus().setImage({ src: formatted }).run();
+    const url = window.prompt('URL of the image:');
+    if (url) {
+      editor.chain().focus().setImage({ src: url }).run();
     }
   };
 
@@ -282,28 +240,13 @@ const MenuBar = ({ editor }: { editor: any }) => {
       >
         <LinkIcon size={16} />
       </button>
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        onChange={handleFileUpload}
-        className="hidden"
-      />
       <button
         type="button"
         onClick={addImage}
         className="p-1.5 rounded text-gray-600 hover:bg-gray-200"
-        title="Upload Image File"
+        title="Image"
       >
         <ImageIcon size={16} />
-      </button>
-      <button
-        type="button"
-        onClick={addImageUrlPrompt}
-        className="p-1.5 rounded text-gray-600 hover:bg-gray-200"
-        title="Insert Image URL / Google Drive Link"
-      >
-        <LinkIcon size={16} className="text-brand" />
       </button>
 
       <div className="w-px h-6 bg-gray-300 mx-1 my-0.5"></div>

@@ -65,7 +65,7 @@ export default function Signup() {
 
   return (
     <div className="min-h-[80vh] flex items-center justify-center px-4 py-10 bg-canvas">
-      <SEO title="রেজিস্ট্রেশন - Dulhan BD" url="https://dulhanbd.com/signup" />
+      <SEO title="রেজিস্ট্রেশন - Dulhan BD" url="https://dulhanbd.com/signup" noindex={true} />
       <div className="max-w-md w-full bg-surface rounded-lg border border-border-subtle p-6 sm:p-8">
         <div className="text-center mb-6">
           <div className="w-14 h-14 bg-accent text-brand rounded-lg flex items-center justify-center mx-auto mb-3">

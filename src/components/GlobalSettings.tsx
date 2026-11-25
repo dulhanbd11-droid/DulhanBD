@@ -1,5 +1,4 @@
-import React, { useEffect } from 'react';
-import { Helmet } from 'react-helmet-async';
+import { useEffect } from 'react';
 import { useData } from '../context/DataContext';
 
 declare global {
@@ -54,15 +53,5 @@ export default function GlobalSettings() {
     }
   }, [settings?.pixelId, settings?.gtmId]);
 
-  if (!settings) return null;
-
-  return (
-    <Helmet>
-      {settings.siteTitle && <title>{settings.siteTitle}</title>}
-      {settings.siteDescription && <meta name="description" content={settings.siteDescription} />}
-      {settings.siteTitle && <meta property="og:title" content={settings.siteTitle} />}
-      {settings.siteDescription && <meta property="og:description" content={settings.siteDescription} />}
-      {settings.ogImage && <meta property="og:image" content={settings.ogImage} />}
-    </Helmet>
-  );
+  return null;
 }

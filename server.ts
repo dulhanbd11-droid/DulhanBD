@@ -3,40 +3,19 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
+import firebaseConfig from './firebase-applet-config.json';
+import {
+  normalizePhoneInput,
+  normalizeDigitsOnly,
+  validateBangladeshPhone,
+  validateCustomerName,
+  validateCustomerAddress,
+  validateBkashTrxId,
+} from './src/utils/orderValidation';
 
-function getFirestoreRestBase(): string {
-  try {
-    const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
-    if (fs.existsSync(configPath)) {
-      const cfg = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-      const projectId = cfg.projectId || 'dulhanbd';
-      const dbId = cfg.firestoreDatabaseId || '(default)';
-      return `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${dbId}/documents`;
-    }
-  } catch (e) {
-    console.warn('Could not read firebase-applet-config.json:', e);
-  }
-  return 'https://firestore.googleapis.com/v1/projects/dulhanbd/databases/(default)/documents';
-}
-
-const FIRESTORE_REST_BASE = getFirestoreRestBase();
-
-function sha256Normalize(value?: string): string | undefined {
-  if (!value) return undefined;
-  const cleaned = value.trim().toLowerCase();
-  if (!cleaned) return undefined;
-  return crypto.createHash('sha256').update(cleaned).digest('hex');
-}
-
-function normalizePhoneSha256(phone?: string): string | undefined {
-  if (!phone) return undefined;
-  let digits = phone.replace(/\D/g, '');
-  if (!digits) return undefined;
-  if (digits.startsWith('01') && digits.length === 11) {
-    digits = `88${digits}`;
-  }
-  return crypto.createHash('sha256').update(digits).digest('hex');
-}
+const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+const FIRESTORE_DB_ID = firebaseConfig.firestoreDatabaseId || '(default)';
+const FIRESTORE_BASE_URL = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/${FIRESTORE_DB_ID}/documents`;
 
 export function formatImageUrl(url: string) {
   if (!url) return '';
@@ -69,46 +48,34 @@ function escapeHtml(unsafe: string) {
     .replace(/'/g, "&#039;");
 }
 
-const DUMMY_PRODUCTS = [
-  {
-    id: 'p1',
-    name: 'প্রিমিয়াম কটন টি-শার্ট',
-    description: '১০০% কটন প্রিমিয়াম টি-শার্ট। সব ঋতুর জন্য আরামদায়ক।',
-    image: 'https://images.unsplash.com/photo-1521572267360-ee0c2909d518?auto=format&fit=crop&q=80&w=800',
-  },
-  {
-    id: 'p2',
-    name: 'স্টাইলিশ সানগ্লাস',
-    description: 'আধুনিক ডিজাইনের পোলারাইজড সানগ্লাস।',
-    image: 'https://images.unsplash.com/photo-1572635196237-14b3f281503f?auto=format&fit=crop&q=80&w=800',
-  },
-  {
-    id: 'p3',
-    name: 'লেদার ওয়ালেট',
-    description: 'খাঁটি চামড়ার তৈরি টেকসই ওয়ালেট।',
-    image: 'https://images.unsplash.com/photo-1627123424574-724758594e93?auto=format&fit=crop&q=80&w=800',
-  },
-  {
-    id: 'p4',
-    name: 'স্মার্ট ওয়াচ প্রো',
-    description: 'স্মার্ট ফিচার সহ প্রিমিয়াম স্মার্ট ওয়াচ।',
-    image: 'https://images.unsplash.com/photo-1544117518-30dd5f2f30be?auto=format&fit=crop&q=80&w=800',
-  }
-];
-
 async function getSiteSettings() {
   try {
-    const res = await fetch(`${FIRESTORE_REST_BASE}/settings/site_settings`);
+    const res = await fetch(`${FIRESTORE_BASE_URL}/settings/site_settings`);
     if (res.ok) {
       const data: any = await res.json();
       if (data.fields) {
+        const readNum = (field: any, fallback: number) => {
+          if (!field) return fallback;
+          if (field.integerValue !== undefined) return Number(field.integerValue);
+          if (field.doubleValue !== undefined) return Number(field.doubleValue);
+          return fallback;
+        };
+        const readBool = (field: any, fallback: boolean) => {
+          if (!field || field.booleanValue === undefined) return fallback;
+          return Boolean(field.booleanValue);
+        };
         return {
           siteTitle: data.fields.siteTitle?.stringValue || 'Dulhan BD - Winter Collection, Bags, Fashion Accessories & Jewelry',
-          siteDescription: data.fields.siteDescription?.stringValue || 'Dulhan BD (dulhanbd.com) offers curated Kashmiri Sweaters, Hoodies, Ponchos, Bags, Fashion Accessories, Jewelry & Women\'s Fashion in Bangladesh.',
+          siteDescription: data.fields.siteDescription?.stringValue || 'Dulhan BD (dulhanbd.com) - Premium Winter Collection (Kashmiri Sweater, Hoodie, Poncho), Bags, Fashion Accessories & Jewelry in Bangladesh.',
           ogImage: data.fields.ogImage?.stringValue || '',
           pixelId: data.fields.pixelId?.stringValue || null,
           capiToken: data.fields.capiToken?.stringValue || null,
-          gtmId: data.fields.gtmId?.stringValue || null
+          gtmId: data.fields.gtmId?.stringValue || null,
+          antiFakeEnabled: readBool(data.fields.antiFakeEnabled, true),
+          requireCaptcha: readBool(data.fields.requireCaptcha, false),
+          orderCooldownMinutes: readNum(data.fields.orderCooldownMinutes, 10),
+          maxPendingOrdersPerPhone: readNum(data.fields.maxPendingOrdersPerPhone, 2),
+          maxOrdersPerIpPerHour: readNum(data.fields.maxOrdersPerIpPerHour, 3),
         };
       }
     }
@@ -117,17 +84,98 @@ async function getSiteSettings() {
   }
   return {
     siteTitle: 'Dulhan BD - Winter Collection, Bags, Fashion Accessories & Jewelry',
-    siteDescription: 'Dulhan BD (dulhanbd.com) offers curated Kashmiri Sweaters, Hoodies, Ponchos, Bags, Fashion Accessories, Jewelry & Women\'s Fashion in Bangladesh.',
+    siteDescription: 'Dulhan BD (dulhanbd.com) - Premium Winter Collection (Kashmiri Sweater, Hoodie, Poncho), Bags, Fashion Accessories & Jewelry in Bangladesh.',
     ogImage: '',
     pixelId: null,
     capiToken: null,
-    gtmId: null
+    gtmId: null,
+    antiFakeEnabled: true,
+    requireCaptcha: false,
+    orderCooldownMinutes: 10,
+    maxPendingOrdersPerPhone: 2,
+    maxOrdersPerIpPerHour: 3,
   };
+}
+
+async function isPhoneBlockedInFirestore(phone: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${FIRESTORE_BASE_URL}/settings/blocked_phones`);
+    if (res.ok) {
+      const data: any = await res.json();
+      const blockedMap = data?.fields?.phones?.mapValue?.fields;
+      if (blockedMap && blockedMap[phone]) {
+        return true;
+      }
+    }
+    return false;
+  } catch (e) {
+    console.error('Error checking blocked phone:', e);
+    return false;
+  }
+}
+
+const ENGLISH_TO_BENGALI_DIGITS: Record<string, string> = {
+  '0': '০',
+  '1': '১',
+  '2': '২',
+  '3': '৩',
+  '4': '৪',
+  '5': '৫',
+  '6': '৬',
+  '7': '৭',
+  '8': '৮',
+  '9': '৯',
+};
+
+function toBengaliNumber(num: number): string {
+  return String(num).replace(/\d/g, (d) => ENGLISH_TO_BENGALI_DIGITS[d] ?? d);
+}
+
+function getClientIp(req: express.Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  if (Array.isArray(forwarded) && forwarded.length > 0) {
+    return forwarded[0].trim();
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
+const challengeStore = new Map<string, { answer: number; createdAt: number; ip: string }>();
+const orderTokenStore = new Map<string, { phone: string; ip: string; expiresAt: number }>();
+const ipOrderHistory = new Map<string, number[]>();
+const phoneOrderHistory = new Map<string, number[]>();
+const verifyAttemptHistory = new Map<string, number[]>();
+
+function pruneAntiFakeStores() {
+  const now = Date.now();
+  for (const [id, item] of challengeStore.entries()) {
+    if (now - item.createdAt > 15 * 60 * 1000) challengeStore.delete(id);
+  }
+  for (const [token, item] of orderTokenStore.entries()) {
+    if (now > item.expiresAt) orderTokenStore.delete(token);
+  }
+  for (const [ip, times] of ipOrderHistory.entries()) {
+    const recent = times.filter((t) => now - t < 2 * 60 * 60 * 1000);
+    if (recent.length === 0) ipOrderHistory.delete(ip);
+    else ipOrderHistory.set(ip, recent);
+  }
+  for (const [phone, times] of phoneOrderHistory.entries()) {
+    const recent = times.filter((t) => now - t < 2 * 60 * 60 * 1000);
+    if (recent.length === 0) phoneOrderHistory.delete(phone);
+    else phoneOrderHistory.set(phone, recent);
+  }
+  for (const [ip, times] of verifyAttemptHistory.entries()) {
+    const recent = times.filter((t) => now - t < 5 * 60 * 1000);
+    if (recent.length === 0) verifyAttemptHistory.delete(ip);
+    else verifyAttemptHistory.set(ip, recent);
+  }
 }
 
 async function getProduct(id: string) {
   try {
-    const res = await fetch(`${FIRESTORE_REST_BASE}/products/${id}`);
+    const res = await fetch(`${FIRESTORE_BASE_URL}/products/${encodeURIComponent(id)}`);
     if (res.ok) {
       const data: any = await res.json();
       if (data.fields) {
@@ -142,7 +190,7 @@ async function getProduct(id: string) {
   } catch(e) {
     console.error('Error fetching product from firestore:', e);
   }
-  return DUMMY_PRODUCTS.find(p => p.id === id) || null;
+  return null;
 }
 
 async function startServer() {
@@ -150,103 +198,268 @@ async function startServer() {
   const PORT = process.env.PORT || 3000;
   const isProd = process.env.NODE_ENV === 'production';
 
-  app.use(express.json({ limit: '25mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '25mb' }));
-
-  // Upload directory setup
-  const uploadsDir = path.join(process.cwd(), 'public', 'uploads');
-  if (!fs.existsSync(uploadsDir)) {
-    fs.mkdirSync(uploadsDir, { recursive: true });
-  }
-  app.use('/uploads', express.static(uploadsDir));
+  app.use(express.json());
 
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok' });
   });
 
-  app.post('/api/upload', (req, res) => {
+  app.get('/api/anti-fake/challenge', (req, res) => {
+    pruneAntiFakeStores();
+    const ip = getClientIp(req);
+    const a = Math.floor(Math.random() * 9) + 1;
+    const b = Math.floor(Math.random() * 9) + 1;
+    const challengeId = crypto.randomBytes(16).toString('hex');
+    challengeStore.set(challengeId, {
+      answer: a + b,
+      createdAt: Date.now(),
+      ip,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      challengeId,
+      question: `${toBengaliNumber(a)} + ${toBengaliNumber(b)} = ?`,
+    });
+  });
+
+  app.post('/api/anti-fake/verify-order', async (req, res) => {
     try {
-      const { image, name } = req.body;
-      if (!image) {
-        return res.status(400).json({ error: 'No image data provided' });
+      pruneAntiFakeStores();
+      const ip = getClientIp(req);
+      const now = Date.now();
+
+      // Prevent brute-forcing the verification endpoint
+      const attempts = (verifyAttemptHistory.get(ip) || []).filter((t) => now - t < 5 * 60 * 1000);
+      if (attempts.length >= 20) {
+        return res.status(429).json({
+          allowed: false,
+          error: 'অতিরিক্ত চেষ্টা করা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।',
+        });
+      }
+      attempts.push(now);
+      verifyAttemptHistory.set(ip, attempts);
+
+      const {
+        customerName = '',
+        customerPhone = '',
+        customerAddress = '',
+        paymentMethod = '',
+        trxId = '',
+        honeypot = '',
+        challengeId = '',
+        captchaAnswer = '',
+      } = req.body || {};
+
+      // 1. Honeypot guard
+      if (typeof honeypot === 'string' && honeypot.trim().length > 0) {
+        return res.status(400).json({
+          allowed: false,
+          error: 'অবৈধ অনুরোধ শনাক্ত করা হয়েছে।',
+        });
       }
 
-      if (typeof image === 'string' && image.startsWith('data:image/')) {
-        const matches = image.match(/^data:image\/([a-zA-Z0-9]+);base64,(.+)$/);
-        if (matches) {
-          const ext = matches[1] === 'jpeg' ? 'jpg' : matches[1];
-          const buffer = Buffer.from(matches[2], 'base64');
-          const filename = `img_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.${ext}`;
-          const filePath = path.join(uploadsDir, filename);
-          fs.writeFileSync(filePath, buffer);
-          const fileUrl = `/uploads/${filename}`;
-          return res.json({ url: fileUrl });
+      // 2. Strict 11-digit BD phone & customer input validation
+      const cleanPhone = normalizePhoneInput(String(customerPhone));
+      const phoneCheck = validateBangladeshPhone(cleanPhone);
+      if (!phoneCheck.valid) {
+        return res.status(400).json({
+          allowed: false,
+          error: phoneCheck.error || 'সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন।',
+        });
+      }
+
+      const nameCheck = validateCustomerName(String(customerName));
+      if (!nameCheck.valid) {
+        return res.status(400).json({
+          allowed: false,
+          error: nameCheck.error || 'সঠিক নাম লিখুন।',
+        });
+      }
+
+      const addressCheck = validateCustomerAddress(String(customerAddress));
+      if (!addressCheck.valid) {
+        return res.status(400).json({
+          allowed: false,
+          error: addressCheck.error || 'সঠিক ঠিকানা লিখুন।',
+        });
+      }
+
+      if (paymentMethod === 'bkash') {
+        const trxCheck = validateBkashTrxId(String(trxId));
+        if (!trxCheck.valid) {
+          return res.status(400).json({
+            allowed: false,
+            error: trxCheck.error || 'সঠিক বিকাশ TrxID দিন।',
+          });
         }
       }
 
-      return res.json({ url: image });
-    } catch (err: any) {
-      console.error('Upload error:', err);
-      res.status(500).json({ error: 'Failed to upload image' });
+      // 3. Blocked phone database check
+      const isBlocked = await isPhoneBlockedInFirestore(cleanPhone);
+      if (isBlocked) {
+        return res.status(403).json({
+          allowed: false,
+          error: 'দুঃখিত, এই মোবাইল নম্বরটি থেকে অর্ডার করা সাময়িকভাবে বন্ধ রয়েছে।',
+        });
+      }
+
+      // 4. Settings-driven anti-fake protections
+      const settings = await getSiteSettings();
+      if (settings.antiFakeEnabled) {
+        const cooldownMs = Math.max(1, settings.orderCooldownMinutes) * 60 * 1000;
+
+        // Check same phone cooldown
+        const phoneTimes = (phoneOrderHistory.get(cleanPhone) || []).filter((t) => now - t < cooldownMs);
+        if (phoneTimes.length > 0) {
+          const waitMins = Math.ceil((cooldownMs - (now - phoneTimes[phoneTimes.length - 1])) / 60000);
+          return res.status(429).json({
+            allowed: false,
+            error: `একই নম্বর থেকে কিছুক্ষণ পর পর অর্ডার করা যাবে না। অনুগ্রহ করে ${waitMins} মিনিট পর চেষ্টা করুন।`,
+          });
+        }
+
+        // Check IP cooldown & hourly IP cap
+        const ipTimesAll = (ipOrderHistory.get(ip) || []).filter((t) => now - t < 60 * 60 * 1000);
+        const recentIp = ipTimesAll.filter((t) => now - t < Math.min(cooldownMs, 3 * 60 * 1000));
+        if (recentIp.length > 0) {
+          return res.status(429).json({
+            allowed: false,
+            error: 'খুব দ্রুত একাধিক অর্ডার করা যাবে না। অনুগ্রহ করে কয়েক মিনিট অপেক্ষা করুন।',
+          });
+        }
+        if (ipTimesAll.length >= Math.max(1, settings.maxOrdersPerIpPerHour)) {
+          return res.status(429).json({
+            allowed: false,
+            error: 'এই ডিভাইস/নেটওয়ার্ক থেকে ঘণ্টায় সর্বোচ্চ অর্ডার সীমা পূর্ণ হয়েছে। কিছুক্ষণ পর চেষ্টা করুন।',
+          });
+        }
+
+        // Validate math captcha when challengeId is provided (e.g. landing page) or explicitly required
+        if (challengeId || settings.requireCaptcha) {
+          const challenge = challengeStore.get(String(challengeId));
+          if (!challenge) {
+            return res.status(400).json({
+              allowed: false,
+              refreshChallenge: true,
+              error: 'নিরাপত্তা যাচাইয়ের মেয়াদ শেষ হয়েছে। নতুন প্রশ্ন সমাধান করে আবার চেষ্টা করুন।',
+            });
+          }
+          if (now - challenge.createdAt < 2000) {
+            return res.status(400).json({
+              allowed: false,
+              error: 'অনুগ্রহ করে ফর্মের তথ্য সঠিকভাবে দেখে তারপর অর্ডার কনফার্ম করুন।',
+            });
+          }
+          const cleanAnswer = normalizeDigitsOnly(String(captchaAnswer));
+          if (!cleanAnswer || Number(cleanAnswer) !== challenge.answer) {
+            return res.status(400).json({
+              allowed: false,
+              error: 'নিরাপত্তা যাচাইয়ের উত্তর সঠিক নয়। সঠিক যোগফল লিখুন।',
+            });
+          }
+          challengeStore.delete(String(challengeId));
+        }
+      }
+
+      const orderToken = crypto.randomBytes(16).toString('hex');
+      orderTokenStore.set(orderToken, {
+        phone: cleanPhone,
+        ip,
+        expiresAt: now + 2 * 60 * 1000,
+      });
+
+      res.json({
+        allowed: true,
+        orderToken,
+        normalizedPhone: cleanPhone,
+      });
+    } catch (e: any) {
+      console.error('Anti-fake verify error:', e);
+      res.status(500).json({
+        allowed: false,
+        error: 'সার্ভার যাচাইয়ে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।',
+      });
+    }
+  });
+
+  app.post('/api/anti-fake/record-order', (req, res) => {
+    try {
+      const { orderToken, customerPhone } = req.body || {};
+      const tokenData = orderToken ? orderTokenStore.get(String(orderToken)) : null;
+      if (!tokenData) {
+        return res.status(400).json({ recorded: false });
+      }
+      orderTokenStore.delete(String(orderToken));
+
+      const now = Date.now();
+      const phone = normalizePhoneInput(String(customerPhone || tokenData.phone));
+      const ip = tokenData.ip || getClientIp(req);
+
+      const ipTimes = ipOrderHistory.get(ip) || [];
+      ipTimes.push(now);
+      ipOrderHistory.set(ip, ipTimes);
+
+      if (phone) {
+        const phoneTimes = phoneOrderHistory.get(phone) || [];
+        phoneTimes.push(now);
+        phoneOrderHistory.set(phone, phoneTimes);
+      }
+
+      res.json({ recorded: true });
+    } catch (e) {
+      console.error('Anti-fake record error:', e);
+      res.status(500).json({ recorded: false });
     }
   });
 
   app.post('/api/capi', async (req, res) => {
     try {
-      const { eventName, eventId, data, userData, fbp, fbc, sourceUrl } = req.body;
+      const { eventName, data, sourceUrl } = req.body;
       const settings = await getSiteSettings();
 
       if (!settings.pixelId || !settings.capiToken) {
-        return res.status(200).json({ skipped: true, reason: 'CAPI not configured' });
+        return res.status(400).json({ error: 'CAPI not configured' });
       }
 
       const clientIpAddress = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
       const clientUserAgent = req.headers['user-agent'];
+      
       const currentTimestamp = Math.floor(Date.now() / 1000);
-
-      const user_data: any = {
-        client_ip_address: typeof clientIpAddress === 'string' ? clientIpAddress.split(',')[0].trim() : clientIpAddress,
+      
+      // Compute standard hashed data points if possible
+      let user_data: any = {
+        client_ip_address: typeof clientIpAddress === 'string' ? clientIpAddress.split(',')[0] : clientIpAddress,
         client_user_agent: clientUserAgent,
       };
 
-      if (fbp) user_data.fbp = fbp;
-      if (fbc) user_data.fbc = fbc;
-
-      const hashedEmail = sha256Normalize(userData?.email);
-      const hashedPhone = normalizePhoneSha256(userData?.phone);
-      const hashedFirstName = sha256Normalize(userData?.name?.split(' ')[0]);
-      const hashedCountry = sha256Normalize(userData?.country || 'bd');
-
-      if (hashedEmail) user_data.em = [hashedEmail];
-      if (hashedPhone) user_data.ph = [hashedPhone];
-      if (hashedFirstName) user_data.fn = [hashedFirstName];
-      if (hashedCountry) user_data.country = [hashedCountry];
-
+      // Facebook requires fbp / fbc cookies. For a basic implementation, we just send what we have.
+      // If we had fbp from cookie:
+      // const cookies = req.headers.cookie; ... parse ...
+      
       const custom_data: any = {};
-      if (data?.value !== undefined) custom_data.value = data.value;
+      if (data?.value) custom_data.value = data.value;
       if (data?.currency) custom_data.currency = data.currency;
       if (data?.content_name) custom_data.content_name = data.content_name;
       if (data?.content_ids) custom_data.content_ids = data.content_ids;
       if (data?.content_type) custom_data.content_type = data.content_type;
       if (data?.contents) custom_data.contents = data.contents;
-      if (data?.num_items !== undefined) custom_data.num_items = data.num_items;
+      if (data?.num_items) custom_data.num_items = data.num_items;
 
       const eventPayload = {
         data: [
           {
             event_name: eventName,
             event_time: currentTimestamp,
-            ...(eventId ? { event_id: eventId } : {}),
-            event_source_url: sourceUrl || req.headers.referer || 'https://dulhanbd.com/',
+            event_source_url: sourceUrl || req.headers.referer || '',
             action_source: 'website',
             user_data,
-            custom_data,
-          },
-        ],
+            custom_data
+          }
+        ]
       };
 
       const capiUrl = `https://graph.facebook.com/v19.0/${settings.pixelId}/events?access_token=${settings.capiToken}`;
-
+      
       const fbRes = await fetch(capiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -263,10 +476,9 @@ async function startServer() {
 
   app.get('/sitemap.xml', async (req, res) => {
     try {
-      // Get all products. In a real app we might want to paginate or cache, but for now we fetch all we can reasonably get.
       let productLinks = '';
       try {
-        const firestoreUrl = `${FIRESTORE_REST_BASE}/products`;
+        const firestoreUrl = `${FIRESTORE_BASE_URL}/products`;
         const fpRes = await fetch(firestoreUrl);
         if (fpRes.ok) {
           const data: any = await fpRes.json();
@@ -369,7 +581,7 @@ Sitemap: https://dulhanbd.com/sitemap.xml`;
       const siteSettings = await getSiteSettings();
       let metaTitle = siteSettings.siteTitle;
       let metaDescription = siteSettings.siteDescription;
-      let metaImage = siteSettings.ogImage || 'https://lh3.googleusercontent.com/d/1Y9SrxGk62MAgjl4BFrAYePj_ktLklIea';
+      let metaImage = siteSettings.ogImage || 'https://dulhanbd.com/favicon.svg';
       let isProduct = false;
       let productPrice = '0';
       

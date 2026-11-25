@@ -191,6 +191,10 @@ export default function Home() {
         }}
       />
 
+      <h1 className="sr-only">
+        DulhanBD - Winter Collection, Kashmiri Sweater, Bags, Fashion Accessories &amp; Jewelry
+      </h1>
+
       {/* 1. Edge-to-Edge Full-Width Hero Image Slider */}
       <TopBannerSlider slides={homeSettings.heroSlides || []} />
 

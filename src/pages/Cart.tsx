@@ -17,7 +17,7 @@ export default function Cart() {
   if (cart.length === 0) {
     return (
       <div className="py-24 px-4 text-center text-ink max-w-md mx-auto">
-        <SEO title="Cart - Dulhan BD" url="https://dulhanbd.com/cart" />
+        <SEO title="Cart - Dulhan BD" url="https://dulhanbd.com/cart" noindex={true} />
         <div className="w-16 h-16 bg-accent text-brand rounded-lg flex items-center justify-center mx-auto mb-4">
           <ShoppingBag size={28} />
         </div>
@@ -37,7 +37,7 @@ export default function Cart() {
 
   return (
     <div className="py-8 sm:py-12 px-3 sm:px-6 max-w-7xl mx-auto text-ink min-h-screen">
-      <SEO title="Shopping Cart - Dulhan BD" url="https://dulhanbd.com/cart" />
+      <SEO title="Shopping Cart - Dulhan BD" url="https://dulhanbd.com/cart" noindex={true} />
       <h1 className="text-2xl sm:text-3xl font-bold mb-6">আপনার শপিং কার্ট</h1>
 
       <div className="grid lg:grid-cols-3 gap-6">

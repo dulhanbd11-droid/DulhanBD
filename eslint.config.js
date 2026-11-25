@@ -1,11 +1,13 @@
 import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
+import firebaseRulesPlugin from '@firebase/eslint-plugin-security-rules';
 
 export default [
-  js.configs.recommended,
-  ...tseslint.configs.recommended,
   {
     ignores: ['dist/**/*', 'node_modules/**/*']
-  }
+  },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+  firebaseRulesPlugin.configs['flat/recommended'],
 ];

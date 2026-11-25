@@ -9,6 +9,7 @@ export default function NotFound() {
       <SEO
         title="Page Not Found - 404 | Dulhan BD"
         description="আপনি যে পেজটি খুঁজছেন তা পাওয়া যায়নি।"
+        noindex={true}
       />
       <div className="bg-accent w-20 h-20 rounded-lg flex items-center justify-center mb-5 border border-border-subtle">
         <span className="text-3xl font-bold text-brand tabular-nums">404</span>

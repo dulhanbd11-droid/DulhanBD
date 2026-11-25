@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { useEffect, useMemo, useState } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { db } from '../firebase';
 import {
   doc,
@@ -8,6 +8,7 @@ import {
   collection,
   query,
   where,
+  limit,
   getDocs,
   addDoc,
   serverTimestamp,
@@ -32,7 +33,7 @@ import toast from 'react-hot-toast';
 import SEO from '../components/SEO';
 import { ProductCard, isProductOutOfStock } from '../components/ProductCard';
 import { formatImageUrl } from '../utils/formatImage';
-import { generateSlug } from '../utils/slugify';
+import { generateEnglishSlug, getProductPath } from '../utils/slugify';
 import {
   parseVariationOption,
   calculateAdjustedPrice,
@@ -44,14 +45,20 @@ import {
 } from '../utils/variationUtils';
 
 export default function ProductDetails() {
-  const { id } = useParams();
+  const { slugOrId, id: legacyId } = useParams<{
+    slugOrId?: string;
+    legacySlug?: string;
+    id?: string;
+  }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const { addToCart, cart } = useCart();
   const { isInWishlist, toggleWishlist } = useWishlist();
   const { user } = useAuth();
-  const { products, getProductById, siteSettings } = useData();
+  const { products, getProductBySlugOrId, siteSettings } = useData();
 
-  const cachedProd = id ? getProductById(id) : null;
+  const lookupKey = (legacyId || slugOrId || '').trim();
+  const cachedProd = lookupKey ? getProductBySlugOrId(lookupKey) : null;
   const [product, setProduct] = useState<any>(cachedProd);
   const [qty, setQty] = useState(1);
   const [loading, setLoading] = useState(!cachedProd);
@@ -77,18 +84,65 @@ export default function ProductDetails() {
     } else {
       setLoading(true);
     }
-  }, [id, cachedProd]);
+  }, [lookupKey, cachedProd?.id]);
+
+  // Redirect legacy URLs (/product/:slug/:id, /product/:id, uppercase slugs, or old renamed slugs) to clean /product/:slug
+  useEffect(() => {
+    if (!product?.slug) return;
+    const expectedPath = `/product/${product.slug}`;
+    if (location.pathname !== expectedPath) {
+      navigate(`${expectedPath}${location.search}`, { replace: true });
+    }
+  }, [product?.slug, location.pathname, location.search, navigate]);
 
   useEffect(() => {
     let mounted = true;
     const fetchProduct = async () => {
       try {
-        if (!id) return;
-        const docRef = doc(db, 'products', id);
-        const docSnap = await getDoc(docRef);
+        if (!lookupKey) {
+          if (mounted) setLoading(false);
+          return;
+        }
+
+        let docSnap: any = null;
+
+        if (legacyId) {
+          const snap = await getDoc(doc(db, 'products', legacyId));
+          if (snap.exists()) docSnap = snap;
+        } else {
+          const normalized = lookupKey.toLowerCase();
+          // 1. Query by canonical slug
+          const qSlug = query(
+            collection(db, 'products'),
+            where('slug', '==', normalized),
+            limit(1)
+          );
+          const slugSnap = await getDocs(qSlug);
+          if (!slugSnap.empty) {
+            docSnap = slugSnap.docs[0];
+          } else {
+            // 2. Query by legacySlugs (renamed products)
+            const qLegacy = query(
+              collection(db, 'products'),
+              where('legacySlugs', 'array-contains', normalized),
+              limit(1)
+            );
+            const legacySnap = await getDocs(qLegacy);
+            if (!legacySnap.empty) {
+              docSnap = legacySnap.docs[0];
+            } else {
+              // 3. Fallback: direct Firestore Document ID lookup
+              const idSnap = await getDoc(doc(db, 'products', lookupKey));
+              if (idSnap.exists()) {
+                docSnap = idSnap;
+              }
+            }
+          }
+        }
+
         if (!mounted) return;
 
-        if (docSnap.exists()) {
+        if (docSnap && docSnap.exists()) {
           const fetchedProduct: any = { id: docSnap.id, ...docSnap.data() };
           setProduct(fetchedProduct);
           setActiveImage((prev) => prev || fetchedProduct.image || '');
@@ -115,10 +169,22 @@ export default function ProductDetails() {
       }
     };
 
+    fetchProduct();
+    return () => {
+      mounted = false;
+    };
+  }, [lookupKey, legacyId]);
+
+  const resolvedProductId = product?.id;
+  useEffect(() => {
+    let mounted = true;
     const fetchReviews = async () => {
-      if (!id) return;
+      if (!resolvedProductId) return;
       try {
-        const q = query(collection(db, 'product_reviews'), where('productId', '==', id));
+        const q = query(
+          collection(db, 'product_reviews'),
+          where('productId', '==', resolvedProductId)
+        );
         const snapshot = await getDocs(q);
         if (!mounted) return;
         const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -133,12 +199,11 @@ export default function ProductDetails() {
       }
     };
 
-    fetchProduct();
     fetchReviews();
     return () => {
       mounted = false;
     };
-  }, [id]);
+  }, [resolvedProductId]);
 
   const productVariations: ProductVariation[] = useMemo(() => {
     if (!product) return [];
@@ -265,8 +330,13 @@ export default function ProductDetails() {
   if (!product) {
     return (
       <div className="py-20 px-4 text-center max-w-md mx-auto">
+        <SEO
+          title="প্রোডাক্টটি পাওয়া যায়নি - Dulhan BD"
+          description="আপনি যে প্রোডাক্টটি খুঁজছেন তা পাওয়া যায়নি।"
+          noindex={true}
+        />
         <ShoppingBag className="mx-auto text-muted mb-3" size={44} />
-        <h2 className="text-xl font-bold text-ink mb-2">প্রোডাক্টটি পাওয়া যায়নি</h2>
+        <h1 className="text-xl font-bold text-ink mb-2">প্রোডাক্টটি পাওয়া যায়নি</h1>
         <p className="text-sm text-muted mb-5">সম্ভবত প্রোডাক্টটি স্টোর থেকে সরানো হয়েছে।</p>
         <Link
           to="/shop"
@@ -303,7 +373,11 @@ export default function ProductDetails() {
   );
 
   const wishlisted = isInWishlist(product.id);
-  const canonicalUrl = `https://dulhanbd.com/product/${generateSlug(product.name)}/${product.id}`;
+  const canonicalUrl = `https://dulhanbd.com${
+    product.slug
+      ? getProductPath(product)
+      : `/product/${generateEnglishSlug(product.name, 'product')}`
+  }`;
 
   const variantOrderImage =
     resolvedVariationImage || activeImage || formatImageUrl(product.image);
@@ -343,6 +417,7 @@ export default function ProductDetails() {
   const handleToggleWishlist = () => {
     toggleWishlist({
       id: product.id,
+      slug: product.slug,
       name: product.name,
       price: finalPrice,
       originalPrice: finalOriginalPrice,
@@ -363,12 +438,12 @@ export default function ProductDetails() {
       return;
     }
     if (!newReviewText.trim()) return toast.error('রিভিউ লিখুন');
-    if (!id) return;
+    if (!product?.id) return;
 
     setSubmittingReview(true);
     try {
       await addDoc(collection(db, 'product_reviews'), {
-        productId: id,
+        productId: product.id,
         userId: user.uid,
         userName: user.displayName || 'Customer',
         text: newReviewText.trim(),
@@ -379,7 +454,10 @@ export default function ProductDetails() {
       setNewReviewText('');
       setNewReviewRating(5);
 
-      const q = query(collection(db, 'product_reviews'), where('productId', '==', id));
+      const q = query(
+        collection(db, 'product_reviews'),
+        where('productId', '==', product.id)
+      );
       const snapshot = await getDocs(q);
       const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
       docs.sort((a: any, b: any) => {
@@ -421,31 +499,110 @@ ${variationsString ? `🎨 অপশন: ${variationsString}\n` : ''}💰 মূ
   const plainDescLength = rawDescription.replace(/<[^>]+>/g, '').length;
   const needsCollapse = plainDescLength > 260;
 
+  const cleanPlainDesc = rawDescription.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const avgReviewRating =
+    reviews.length > 0
+      ? Number(
+          (
+            reviews.reduce((sum, r) => sum + Number(r.rating || 5), 0) / reviews.length
+          ).toFixed(1)
+        )
+      : Number(product.rating || 5);
+
+  const productSchema: Record<string, any> = {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: product.name,
+    image: galleryImages.length > 0 ? galleryImages : [formatImageUrl(product.image)],
+    description: cleanPlainDesc,
+    sku: product.id,
+    url: canonicalUrl,
+    brand: { '@type': 'Brand', name: 'Dulhan BD' },
+    offers: {
+      '@type': 'Offer',
+      url: canonicalUrl,
+      priceCurrency: 'BDT',
+      price: finalPrice,
+      availability: outOfStock
+        ? 'https://schema.org/OutOfStock'
+        : 'https://schema.org/InStock',
+      itemCondition: 'https://schema.org/NewCondition',
+      seller: {
+        '@type': 'Organization',
+        name: 'Dulhan BD',
+      },
+    },
+  };
+
+  if (reviews.length > 0) {
+    productSchema.aggregateRating = {
+      '@type': 'AggregateRating',
+      ratingValue: avgReviewRating,
+      reviewCount: reviews.length,
+    };
+    productSchema.review = reviews.slice(0, 5).map((r) => ({
+      '@type': 'Review',
+      author: { '@type': 'Person', name: r.userName || 'Customer' },
+      reviewRating: {
+        '@type': 'Rating',
+        ratingValue: Number(r.rating || 5),
+        bestRating: 5,
+      },
+      reviewBody: r.text || '',
+    }));
+  }
+
+  const breadcrumbSchema: Record<string, any> = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      {
+        '@type': 'ListItem',
+        position: 1,
+        name: 'হোম',
+        item: 'https://dulhanbd.com/',
+      },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: 'সব প্রোডাক্ট',
+        item: 'https://dulhanbd.com/shop',
+      },
+      ...(product.category
+        ? [
+            {
+              '@type': 'ListItem',
+              position: 3,
+              name: product.category,
+              item: `https://dulhanbd.com/shop?category=${encodeURIComponent(product.category)}`,
+            },
+            {
+              '@type': 'ListItem',
+              position: 4,
+              name: product.name,
+              item: canonicalUrl,
+            },
+          ]
+        : [
+            {
+              '@type': 'ListItem',
+              position: 3,
+              name: product.name,
+              item: canonicalUrl,
+            },
+          ]),
+    ],
+  };
+
   return (
     <div className="py-5 sm:py-10 px-3 sm:px-6 max-w-7xl mx-auto min-h-screen text-ink">
       <SEO
         title={product.name}
-        description={rawDescription.replace(/<[^>]+>/g, '').slice(0, 160)}
+        description={cleanPlainDesc.slice(0, 160)}
+        type="product"
         image={formatImageUrl(product.image)}
         url={canonicalUrl}
-        jsonLd={{
-          '@context': 'https://schema.org',
-          '@type': 'Product',
-          name: product.name,
-          image: formatImageUrl(product.image),
-          description: rawDescription.replace(/<[^>]+>/g, ''),
-          sku: product.id,
-          brand: { '@type': 'Brand', name: 'Dulhan BD' },
-          offers: {
-            '@type': 'Offer',
-            url: canonicalUrl,
-            priceCurrency: 'BDT',
-            price: finalPrice,
-            availability: outOfStock
-              ? 'https://schema.org/OutOfStock'
-              : 'https://schema.org/InStock',
-          },
-        }}
+        jsonLd={[productSchema, breadcrumbSchema]}
       />
 
       {/* Breadcrumb */}

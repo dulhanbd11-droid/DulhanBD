@@ -9,7 +9,7 @@ import { db } from '../firebase';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import toast from 'react-hot-toast';
 import { formatImageUrl } from '../utils/formatImage';
-import { generateSlug } from '../utils/slugify';
+import { getProductPath } from '../utils/slugify';
 import { isProductOutOfStock } from './ProductCard';
 import { DEFAULT_CATEGORIES, MAIN_NAV_MENU } from '../constants/storeDefaults';
 import {
@@ -40,7 +40,7 @@ export const MainLayout = () => {
   const { cartCount, addToCart } = useCart();
   const { wishlist, wishlistCount, isDrawerOpen, openDrawer, closeDrawer, removeFromWishlist } =
     useWishlist();
-  const { siteSettings, categories } = useData();
+  const { siteSettings, categories, getProductById } = useData();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -509,13 +509,15 @@ export const MainLayout = () => {
                 wishlist.map((item) => {
                   const outOfStock = isProductOutOfStock(item);
                   const hasVars = Array.isArray(item.variations) && item.variations.length > 0;
+                  const liveProd = getProductById(item.id);
+                  const itemUrl = getProductPath(liveProd || item);
                   return (
                     <div
                       key={item.id}
                       className="flex gap-3 p-3 rounded-lg border border-border-subtle bg-surface"
                     >
                       <Link
-                        to={`/product/${generateSlug(item.name)}/${item.id}`}
+                        to={itemUrl}
                         onClick={closeDrawer}
                         className="w-20 h-20 rounded-md overflow-hidden bg-canvas border border-border-soft shrink-0"
                       >
@@ -529,7 +531,7 @@ export const MainLayout = () => {
                       <div className="flex-1 min-w-0 flex flex-col">
                         <div className="flex items-start justify-between gap-2">
                           <Link
-                            to={`/product/${generateSlug(item.name)}/${item.id}`}
+                            to={itemUrl}
                             onClick={closeDrawer}
                             className="text-sm font-semibold text-ink hover:text-brand line-clamp-2 leading-snug"
                           >
@@ -557,7 +559,7 @@ export const MainLayout = () => {
                               type="button"
                               onClick={() => {
                                 closeDrawer();
-                                navigate(`/product/${generateSlug(item.name)}/${item.id}`);
+                                navigate(itemUrl);
                               }}
                               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-accent text-brand text-xs font-semibold hover:bg-accent-hover transition-colors"
                             >

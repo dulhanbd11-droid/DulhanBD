@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { db } from '../firebase';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { addDoc, collection, doc, getDoc, getDocs, query, serverTimestamp, where } from 'firebase/firestore';
 import toast from 'react-hot-toast';
 import {
   CheckCircle2,
@@ -14,6 +14,8 @@ import {
   Minus,
   Plus,
   Store,
+  RefreshCw,
+  AlertCircle,
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { useCart } from '../context/CartContext';
@@ -31,6 +33,16 @@ import {
   ProductVariation,
 } from '../utils/variationUtils';
 import { trackPixelEvent } from '../utils/tracking';
+import {
+  normalizePhoneInput,
+  normalizeDigitsOnly,
+  validateBangladeshPhone,
+  validateCustomerName,
+  validateCustomerAddress,
+  validateBkashTrxId,
+} from '../utils/orderValidation';
+
+const LAST_ORDER_STORAGE_KEY = 'dulhanbd_last_order_guard';
 
 export default function AdLandingPage() {
   const { slug } = useParams<{ slug: string }>();
@@ -55,10 +67,39 @@ export default function AdLandingPage() {
   const [trxId, setTrxId] = useState('');
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [completedOrderId, setCompletedOrderId] = useState<string | null>(null);
+  const [formError, setFormError] = useState('');
+
+  // Anti-Fake Protection State
+  const [honeypot, setHoneypot] = useState('');
+  const [challengeId, setChallengeId] = useState('');
+  const [challengeQuestion, setChallengeQuestion] = useState('');
+  const [captchaAnswer, setCaptchaAnswer] = useState('');
+  const [loadingChallenge, setLoadingChallenge] = useState(false);
 
   const checkoutSectionRef = useRef<HTMLDivElement | null>(null);
   const trackedViewRef = useRef<string | null>(null);
   const trackedInitiateRef = useRef<boolean>(false);
+
+  const fetchChallenge = async () => {
+    setLoadingChallenge(true);
+    try {
+      const res = await fetch('/api/anti-fake/challenge', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setChallengeId(data.challengeId || '');
+        setChallengeQuestion(data.question || '');
+        setCaptchaAnswer('');
+      }
+    } catch (e) {
+      console.error('Failed to fetch security challenge:', e);
+    } finally {
+      setLoadingChallenge(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchChallenge();
+  }, []);
 
   const helplinePhone = siteSettings.helplinePhone || siteSettings.whatsappNumber || '+880 1837-639776';
   const whatsappNumber = siteSettings.whatsappNumber || '01837639776';
@@ -223,24 +264,170 @@ export default function AdLandingPage() {
     checkoutSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const phoneValidation = phone.length === 11 ? validateBangladeshPhone(phone) : null;
+
+  const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const normalized = normalizePhoneInput(e.target.value);
+    setPhone(normalized);
+    if (formError) setFormError('');
+  };
+
+  const showFormError = (msg: string) => {
+    setFormError(msg);
+    toast.error(msg);
+  };
+
   const handleExpressOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
     if (!activeProduct) return;
+
     if (isProductOutOfStock(activeProduct)) {
-      toast.error('দুঃখিত, এই প্রোডাক্টটি স্টকে নেই');
-      return;
+      return showFormError('দুঃখিত, এই প্রোডাক্টটি স্টকে নেই');
     }
-    if (!name.trim() || !phone.trim() || !address.trim()) {
-      toast.error('নাম, মোবাইল নম্বর এবং ঠিকানা লিখুন');
-      return;
+
+    if (honeypot.trim().length > 0) {
+      return showFormError('অবৈধ অনুরোধ শনাক্ত করা হয়েছে।');
     }
-    if (paymentMethod === 'bkash' && !trxId.trim()) {
-      toast.error('বিকাশ TrxID দিন');
-      return;
+
+    const nameCheck = validateCustomerName(name);
+    if (!nameCheck.valid) return showFormError(nameCheck.error || 'সঠিক নাম লিখুন');
+
+    const cleanPhone = normalizePhoneInput(phone);
+    const phoneCheck = validateBangladeshPhone(cleanPhone);
+    if (!phoneCheck.valid) return showFormError(phoneCheck.error || '১১ ডিজিটের সঠিক মোবাইল নম্বর দিন');
+
+    const addressCheck = validateCustomerAddress(address);
+    if (!addressCheck.valid) return showFormError(addressCheck.error || 'সঠিক ঠিকানা লিখুন');
+
+    const cleanTrxId = trxId.trim().toUpperCase();
+    if (paymentMethod === 'bkash') {
+      const trxCheck = validateBkashTrxId(cleanTrxId);
+      if (!trxCheck.valid) return showFormError(trxCheck.error || 'সঠিক বিকাশ TrxID দিন');
+    }
+
+    const antiFakeEnabled = siteSettings.antiFakeEnabled !== false;
+    const requireCaptcha = antiFakeEnabled && siteSettings.requireCaptcha !== false;
+    const cooldownMinutes = Math.max(1, Number(siteSettings.orderCooldownMinutes ?? 10));
+    const maxPendingOrders = Math.max(1, Number(siteSettings.maxPendingOrdersPerPhone ?? 2));
+
+    if (requireCaptcha && !normalizeDigitsOnly(captchaAnswer)) {
+      return showFormError('নিরাপত্তা যাচাইয়ের উত্তর লিখুন');
     }
 
     setSubmittingOrder(true);
     try {
+      // 1. Client localStorage cooldown guard
+      if (antiFakeEnabled) {
+        try {
+          const rawGuard = localStorage.getItem(LAST_ORDER_STORAGE_KEY);
+          if (rawGuard) {
+            const parsed = JSON.parse(rawGuard);
+            const elapsedMs = Date.now() - Number(parsed.timestamp || 0);
+            const cooldownMs = cooldownMinutes * 60 * 1000;
+            if (parsed.phone === cleanPhone && elapsedMs < cooldownMs) {
+              const waitMins = Math.max(1, Math.ceil((cooldownMs - elapsedMs) / 60000));
+              setSubmittingOrder(false);
+              return showFormError(`একই নম্বর থেকে কিছুক্ষণ পর পর অর্ডার করা যাবে না। অনুগ্রহ করে ${waitMins} মিনিট পর চেষ্টা করুন।`);
+            }
+            if (elapsedMs < 2 * 60 * 1000) {
+              setSubmittingOrder(false);
+              return showFormError('খুব দ্রুত একাধিক অর্ডার করা যাবে না। অনুগ্রহ করে ২ মিনিট পর আবার চেষ্টা করুন।');
+            }
+          }
+        } catch {
+          // ignore localStorage errors
+        }
+      }
+
+      // 2. Check Firestore blocked_phones blacklist
+      try {
+        const blockedDoc = await getDoc(doc(db, 'settings', 'blocked_phones'));
+        if (blockedDoc.exists()) {
+          const phonesMap = blockedDoc.data()?.phones || {};
+          if (phonesMap[cleanPhone]) {
+            setSubmittingOrder(false);
+            return showFormError('দুঃখিত, এই মোবাইল নম্বরটি থেকে অর্ডার করা সাময়িকভাবে বন্ধ রয়েছে।');
+          }
+        }
+      } catch (err) {
+        console.error('Blocked phone check warning:', err);
+      }
+
+      // 3. Check duplicate / pending orders for this phone in Firestore
+      if (antiFakeEnabled) {
+        try {
+          const existingQ = query(collection(db, 'orders'), where('customerPhone', '==', cleanPhone));
+          const existingSnap = await getDocs(existingQ);
+          let pendingCount = 0;
+          let latestOrderMs = 0;
+
+          existingSnap.docs.forEach((d) => {
+            const o = d.data();
+            if (o.status === 'pending') pendingCount += 1;
+            if (o.status !== 'cancelled' && o.status !== 'fake') {
+              const ts = o.createdAt?.toDate
+                ? o.createdAt.toDate().getTime()
+                : o.createdAt
+                  ? new Date(o.createdAt).getTime()
+                  : 0;
+              if (ts > latestOrderMs) latestOrderMs = ts;
+            }
+          });
+
+          if (pendingCount >= maxPendingOrders) {
+            setSubmittingOrder(false);
+            return showFormError(
+              `এই মোবাইল নম্বরে ইতিমধ্যে ${pendingCount}টি অপেক্ষমান (Pending) অর্ডার রয়েছে। আগের অর্ডার কনফার্ম হওয়ার পর নতুন অর্ডার করুন।`
+            );
+          }
+
+          if (latestOrderMs > 0) {
+            const elapsed = Date.now() - latestOrderMs;
+            const cooldownMs = cooldownMinutes * 60 * 1000;
+            if (elapsed < cooldownMs) {
+              const waitMins = Math.max(1, Math.ceil((cooldownMs - elapsed) / 60000));
+              setSubmittingOrder(false);
+              return showFormError(`এই নম্বর থেকে সম্প্রতি একটি অর্ডার করা হয়েছে। অনুগ্রহ করে ${waitMins} মিনিট পর চেষ্টা করুন।`);
+            }
+          }
+        } catch (err) {
+          console.error('Duplicate order check warning:', err);
+        }
+      }
+
+      // 4. Server-side Anti-Fake verification
+      let orderToken = '';
+      try {
+        const verifyRes = await fetch('/api/anti-fake/verify-order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            customerName: name.trim(),
+            customerPhone: cleanPhone,
+            customerAddress: address.trim(),
+            paymentMethod,
+            trxId: paymentMethod === 'bkash' ? cleanTrxId : '',
+            honeypot,
+            challengeId,
+            captchaAnswer: normalizeDigitsOnly(captchaAnswer),
+          }),
+        });
+        const verifyData = await verifyRes.json();
+        if (!verifyRes.ok || !verifyData.allowed) {
+          if (verifyData.refreshChallenge) {
+            fetchChallenge();
+          }
+          setSubmittingOrder(false);
+          return showFormError(verifyData.error || 'অর্ডার যাচাই সফল হয়নি।');
+        }
+        orderToken = verifyData.orderToken || '';
+      } catch (verifyErr) {
+        console.error('Server verification error:', verifyErr);
+        setSubmittingOrder(false);
+        return showFormError('সার্ভারের সাথে সংযোগ করা যাচ্ছে না। অনুগ্রহ করে আবার চেষ্টা করুন।');
+      }
+
       let authorId = 'guest';
       if (user) {
         const synced = await ensureUserRecord();
@@ -250,7 +437,7 @@ export default function AdLandingPage() {
       const orderPayload = {
         userId: authorId,
         customerName: name.trim(),
-        customerPhone: phone.trim(),
+        customerPhone: cleanPhone,
         customerAddress: address.trim(),
         note: `Landing Page: /lp/${landingPage?.slug}`,
         items: [
@@ -268,12 +455,30 @@ export default function AdLandingPage() {
         totalAmount: grandTotal,
         deliveryCharge,
         paymentMethod,
-        trxId: paymentMethod === 'bkash' ? trxId.trim() : '',
+        trxId: paymentMethod === 'bkash' ? cleanTrxId : '',
         status: 'pending',
+        antiFakeVerified: true,
         createdAt: serverTimestamp(),
       };
 
       const docRef = await addDoc(collection(db, 'orders'), orderPayload);
+
+      if (orderToken) {
+        fetch('/api/anti-fake/record-order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderToken, customerPhone: cleanPhone }),
+        }).catch(() => {});
+      }
+
+      try {
+        localStorage.setItem(
+          LAST_ORDER_STORAGE_KEY,
+          JSON.stringify({ phone: cleanPhone, timestamp: Date.now() })
+        );
+      } catch {
+        // ignore storage errors
+      }
 
       trackPixelEvent(
         'Purchase',
@@ -286,7 +491,7 @@ export default function AdLandingPage() {
           num_items: qty,
         },
         {
-          phone: phone.trim(),
+          phone: cleanPhone,
           name: name.trim(),
         }
       );
@@ -303,12 +508,12 @@ export default function AdLandingPage() {
           _template: 'table',
           Campaign: landingPage?.title || landingPage?.slug,
           Name: name.trim(),
-          Phone: phone.trim(),
+          Phone: cleanPhone,
           Address: address.trim(),
           Order_ID: docRef.id,
           Total: `৳${grandTotal}`,
           Item: `${activeProduct.name} ${variationsString ? `(${variationsString})` : ''} × ${qty}`,
-          Payment: paymentMethod === 'bkash' ? `bKash (TrxID: ${trxId.trim()})` : 'Cash on Delivery',
+          Payment: paymentMethod === 'bkash' ? `bKash (TrxID: ${cleanTrxId})` : 'Cash on Delivery',
         }),
       }).catch(() => {});
 
@@ -316,7 +521,8 @@ export default function AdLandingPage() {
       toast.success('অর্ডার সফলভাবে সম্পন্ন হয়েছে!');
     } catch (err: any) {
       console.error('Landing page order error:', err);
-      toast.error('অর্ডার করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।');
+      showFormError('অর্ডার করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।');
+      fetchChallenge();
     } finally {
       setSubmittingOrder(false);
     }
@@ -655,7 +861,11 @@ export default function AdLandingPage() {
                   </Link>
                   <button
                     type="button"
-                    onClick={() => setCompletedOrderId(null)}
+                    onClick={() => {
+                      setCompletedOrderId(null);
+                      setFormError('');
+                      fetchChallenge();
+                    }}
                     className="px-5 py-2.5 rounded-md border border-border-subtle text-sm font-semibold text-ink hover:bg-canvas"
                   >
                     আরেকটি অর্ডার করুন
@@ -673,7 +883,24 @@ export default function AdLandingPage() {
                   </p>
                 </div>
 
-                <form onSubmit={handleExpressOrder} className="grid lg:grid-cols-12 gap-6">
+                <form onSubmit={handleExpressOrder} className="grid lg:grid-cols-12 gap-6 relative">
+                  {/* Hidden Honeypot field */}
+                  <div
+                    className="absolute -left-[9999px] opacity-0 h-0 w-0 overflow-hidden pointer-events-none"
+                    aria-hidden="true"
+                  >
+                    <label htmlFor="lp_company_website">Website</label>
+                    <input
+                      id="lp_company_website"
+                      name="website"
+                      type="text"
+                      tabIndex={-1}
+                      autoComplete="off"
+                      value={honeypot}
+                      onChange={(e) => setHoneypot(e.target.value)}
+                    />
+                  </div>
+
                   {/* Left Form Inputs */}
                   <div className="lg:col-span-7 space-y-4">
                     {/* Selected Product + Variation Controls */}
@@ -771,6 +998,8 @@ export default function AdLandingPage() {
                       <input
                         type="text"
                         required
+                        minLength={3}
+                        maxLength={100}
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         placeholder="আপনার সম্পূর্ণ নাম লিখুন"
@@ -779,17 +1008,64 @@ export default function AdLandingPage() {
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold text-ink mb-1">
-                        মোবাইল নম্বর <span className="text-terracotta">*</span>
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-xs font-semibold text-ink">
+                          মোবাইল নম্বর (অবশ্যই ১১ ডিজিট) <span className="text-terracotta">*</span>
+                        </label>
+                        <span
+                          className={`text-[11px] font-bold tabular-nums ${
+                            phone.length === 11 && phoneValidation?.valid
+                              ? 'text-emerald-700'
+                              : phone.length > 0
+                                ? 'text-amber-700'
+                                : 'text-muted'
+                          }`}
+                        >
+                          {phone.length}/11 ডিজিট
+                        </span>
+                      </div>
                       <input
                         type="tel"
                         required
+                        inputMode="numeric"
+                        maxLength={11}
+                        minLength={11}
+                        pattern="01[3-9][0-9]{8}"
+                        autoComplete="tel-national"
                         value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
+                        onChange={handlePhoneChange}
                         placeholder="01XXXXXXXXX"
-                        className="w-full bg-canvas border border-border-subtle rounded-md px-3.5 py-2.5 text-sm focus:outline-none focus:border-brand tabular-nums"
+                        className={`w-full bg-canvas border rounded-md px-3.5 py-2.5 text-sm font-mono tracking-wider focus:outline-none tabular-nums ${
+                          phone.length === 11 && phoneValidation?.valid
+                            ? 'border-emerald-600'
+                            : phone.length === 11 && phoneValidation && !phoneValidation.valid
+                              ? 'border-terracotta'
+                              : 'border-border-subtle focus:border-brand'
+                        }`}
                       />
+                      {phone.length === 0 && (
+                        <p className="text-[11px] text-muted mt-1">
+                          ১১ ডিজিটের সচল বাংলাদেশি মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)
+                        </p>
+                      )}
+                      {phone.length > 0 && phone.length < 11 && (
+                        <p className="text-[11px] text-amber-700 mt-1 flex items-center gap-1 font-medium">
+                          <AlertCircle size={12} />
+                          আরও {11 - phone.length}টি সংখ্যা লিখুন (কম বা বেশি লেখা যাবে না)
+                        </p>
+                      )}
+                      {phone.length === 11 && phoneValidation?.valid && (
+                        <p className="text-[11px] text-emerald-700 mt-1 flex items-center gap-1 font-medium">
+                          <CheckCircle2 size={12} />
+                          ১১ ডিজিটের সঠিক মোবাইল নম্বর
+                        </p>
+                      )}
+                      {phone.length === 11 && phoneValidation && !phoneValidation.valid && (
+                        <p className="text-[11px] text-terracotta mt-1 flex items-center gap-1 font-medium">
+                          <AlertCircle size={12} />
+                          {phoneValidation.error}
+                        </p>
+                      )}
                     </div>
 
                     <div>
@@ -798,6 +1074,8 @@ export default function AdLandingPage() {
                       </label>
                       <textarea
                         required
+                        minLength={10}
+                        maxLength={500}
                         value={address}
                         onChange={(e) => setAddress(e.target.value)}
                         placeholder="বাসা/হোল্ডিং নম্বর, রোড, এলাকা, থানা ও জেলা"
@@ -886,10 +1164,47 @@ export default function AdLandingPage() {
                             type="text"
                             required
                             value={trxId}
-                            onChange={(e) => setTrxId(e.target.value)}
-                            placeholder="বিকাশ TrxID লিখুন"
-                            className="w-full bg-canvas border border-border-subtle rounded-md px-3 py-2 text-xs focus:outline-none focus:border-[#E2136E]"
+                            onChange={(e) =>
+                              setTrxId(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 14))
+                            }
+                            placeholder="বিকাশ TrxID লিখুন (যেমন: 8GF8HJ9K2L)"
+                            className="w-full bg-canvas border border-border-subtle rounded-md px-3 py-2 text-xs font-mono uppercase focus:outline-none focus:border-[#E2136E]"
                           />
+                        </div>
+                      )}
+
+                      {siteSettings.antiFakeEnabled !== false && siteSettings.requireCaptcha !== false && (
+                        <div className="bg-beige/70 border border-border-subtle rounded-md p-3.5 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-ink">
+                              <ShieldCheck size={15} className="text-brand" />
+                              নিরাপত্তা যাচাই <span className="text-terracotta">*</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={fetchChallenge}
+                              disabled={loadingChallenge}
+                              className="text-[11px] text-muted hover:text-brand inline-flex items-center gap-1 font-medium"
+                            >
+                              <RefreshCw size={12} className={loadingChallenge ? 'animate-spin' : ''} />
+                              পরিবর্তন
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-2.5">
+                            <div className="bg-surface border border-border-subtle rounded-md px-3 py-2 font-bold text-sm text-ink select-none shrink-0">
+                              {challengeQuestion || '...'}
+                            </div>
+                            <input
+                              required
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={3}
+                              value={captchaAnswer}
+                              onChange={(e) => setCaptchaAnswer(normalizeDigitsOnly(e.target.value).slice(0, 3))}
+                              placeholder="উত্তর লিখুন"
+                              className="flex-1 min-w-0 bg-surface border border-border-subtle rounded-md px-3 py-2 text-xs font-bold text-ink focus:outline-none focus:border-brand"
+                            />
+                          </div>
                         </div>
                       )}
 
@@ -917,6 +1232,13 @@ export default function AdLandingPage() {
                           <span className="text-brand">৳{grandTotal.toLocaleString('en-US')}</span>
                         </div>
                       </div>
+
+                      {formError && (
+                        <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2.5 rounded-md text-xs font-medium flex items-start gap-2">
+                          <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                          <span>{formError}</span>
+                        </div>
+                      )}
                     </div>
 
                     <button
@@ -925,7 +1247,7 @@ export default function AdLandingPage() {
                       className="w-full py-3.5 px-5 rounded-md bg-brand hover:bg-brand-hover text-white font-bold text-sm transition-colors disabled:opacity-60"
                     >
                       {submittingOrder
-                        ? 'অর্ডার প্রসেস হচ্ছে...'
+                        ? 'যাচাই ও অর্ডার প্রসেস হচ্ছে...'
                         : `অর্ডার কনফার্ম করুন (৳${grandTotal.toLocaleString('en-US')})`}
                     </button>
                   </div>

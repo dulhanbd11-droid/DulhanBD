@@ -5,7 +5,7 @@ import { Heart, ShoppingBag, Truck, ArrowRight } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
 import { formatImageUrl } from '../utils/formatImage';
-import { generateSlug } from '../utils/slugify';
+import { getProductPath } from '../utils/slugify';
 
 interface ProductCardProps {
   product: any;
@@ -37,13 +37,14 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, compact = fal
 
   const inCart = cart.some((item) => item.id === product.id);
   const wishlisted = isInWishlist(product.id);
-  const productUrl = `/product/${generateSlug(product.name)}/${product.id}`;
+  const productUrl = getProductPath(product);
 
   const handleToggleWishlist = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     toggleWishlist({
       id: product.id,
+      slug: product.slug,
       name: product.name,
       price,
       originalPrice,

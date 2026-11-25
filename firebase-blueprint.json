@@ -15,20 +15,6 @@
       },
       "required": ["id", "email", "role"]
     },
-    "Category": {
-      "title": "Category",
-      "description": "English-named store product category",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "slug": { "type": "string" },
-        "image": { "type": "string" },
-        "order": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["name", "slug"]
-    },
     "Product": {
       "title": "Product",
       "description": "Product details",
@@ -43,35 +29,14 @@
         "gallery": { "type": "array", "items": { "type": "string" } },
         "category": { "type": "string" },
         "stock": { "type": "integer" },
-        "inStock": { "type": "boolean" },
         "rating": { "type": "number" },
         "isFeatured": { "type": "boolean" },
         "badge": { "type": "string" },
-        "freeDelivery": { "type": "boolean" },
-        "customBkashDiscount": { "type": "number" },
-        "variations": { "type": "array" },
+        "variationType": { "type": "string" },
+        "availableVariations": { "type": "array", "items": { "type": "string" } },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "price"]
-    },
-    "LandingPage": {
-      "title": "LandingPage",
-      "description": "Dedicated Meta Ad landing page configuration",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "slug": { "type": "string" },
-        "title": { "type": "string" },
-        "subtitle": { "type": "string" },
-        "bannerImage": { "type": "string" },
-        "mode": { "type": "string", "enum": ["single", "multi"] },
-        "productIds": { "type": "array", "items": { "type": "string" } },
-        "hideDistractions": { "type": "boolean" },
-        "isActive": { "type": "boolean" },
-        "ctaText": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["slug", "title", "mode", "productIds"]
     },
     "Order": {
       "title": "Order",
@@ -80,20 +45,34 @@
       "properties": {
         "id": { "type": "string" },
         "userId": { "type": "string" },
-        "customerName": { "type": "string" },
-        "customerPhone": { "type": "string" },
-        "customerEmail": { "type": "string" },
-        "customerAddress": { "type": "string" },
+        "customerName": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "customerPhone": { "type": "string", "minLength": 11, "maxLength": 11, "pattern": "^01[3-9][0-9]{8}$" },
+        "customerAddress": { "type": "string", "minLength": 10, "maxLength": 500 },
+        "note": { "type": "string", "maxLength": 500 },
         "items": { "type": "array" },
         "totalAmount": { "type": "number" },
         "deliveryCharge": { "type": "number" },
-        "status": { "type": "string", "enum": ["pending", "confirmed", "processing", "shipped", "delivered", "cancelled"] },
-        "paymentMethod": { "type": "string" },
-        "trxId": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "processing", "shipped", "delivered", "cancelled", "fake"] },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "cod"] },
+        "trxId": { "type": "string", "maxLength": 20 },
         "trackingNumber": { "type": "string" },
+        "antiFakeVerified": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "customerName", "customerPhone", "customerAddress", "items", "totalAmount"]
+      "required": ["userId", "customerName", "customerPhone", "customerAddress", "items", "totalAmount", "deliveryCharge", "paymentMethod", "status", "createdAt"]
+    },
+    "BlockedPhone": {
+      "title": "BlockedPhone",
+      "description": "Blocked phone numbers prevented from placing orders",
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "minLength": 11, "maxLength": 11, "pattern": "^01[3-9][0-9]{8}$" },
+        "reason": { "type": "string", "maxLength": 200 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "blockedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["phone", "createdAt"]
     },
     "Testimonial": {
       "title": "Testimonial",
@@ -101,14 +80,13 @@
       "type": "object",
       "properties": {
         "id": { "type": "string" },
-        "name": { "type": "string" },
-        "location": { "type": "string" },
-        "text": { "type": "string" },
+        "userId": { "type": "string" },
+        "content": { "type": "string" },
         "rating": { "type": "integer" },
-        "image": { "type": "string" },
+        "isApproved": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["name", "text", "rating"]
+      "required": ["userId", "content", "rating"]
     },
     "ProductReview": {
       "title": "ProductReview",
@@ -127,27 +105,53 @@
     },
     "BlogPost": {
       "title": "BlogPost",
-      "description": "Store blog articles",
+      "description": "Store blog posts",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
         "title": { "type": "string" },
-        "excerpt": { "type": "string" },
         "content": { "type": "string" },
-        "image": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "content"]
     },
+    "Category": {
+      "title": "Category",
+      "description": "Store product category",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "slug": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "image": { "type": "string" },
+        "bannerImage": { "type": "string" },
+        "order": { "type": "integer" }
+      },
+      "required": ["name", "slug"]
+    },
+    "LandingPage": {
+      "title": "LandingPage",
+      "description": "Express campaign landing page",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "mode": { "type": "string", "enum": ["single", "multi"] },
+        "productIds": { "type": "array", "items": { "type": "string" } },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["slug", "title", "mode"]
+    },
     "NewsletterSubscriber": {
       "title": "NewsletterSubscriber",
-      "description": "Newsletter email subscription",
+      "description": "Newsletter subscription email record",
       "type": "object",
       "properties": {
         "email": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["email"]
+      "required": ["email", "createdAt"]
     },
     "Settings": {
       "title": "Settings",
@@ -164,21 +168,17 @@
       "schema": "User",
       "description": "Profiles of registered users"
     },
-    "categories": {
-      "schema": "Category",
-      "description": "Dynamic English storefront categories"
-    },
     "products": {
       "schema": "Product",
       "description": "Store products"
     },
-    "landing_pages": {
-      "schema": "LandingPage",
-      "description": "Dedicated Meta Ad landing pages"
-    },
     "orders": {
       "schema": "Order",
       "description": "Customer orders"
+    },
+    "blocked_phones": {
+      "schema": "BlockedPhone",
+      "description": "Phone numbers blocked from placing fake orders"
     },
     "testimonials": {
       "schema": "Testimonial",
@@ -192,9 +192,17 @@
       "schema": "BlogPost",
       "description": "Blog articles"
     },
+    "categories": {
+      "schema": "Category",
+      "description": "Product categories"
+    },
+    "landing_pages": {
+      "schema": "LandingPage",
+      "description": "Campaign landing pages"
+    },
     "newsletter_subscribers": {
       "schema": "NewsletterSubscriber",
-      "description": "Newsletter email subscribers"
+      "description": "Newsletter subscribers"
     },
     "settings": {
       "schema": "Settings",

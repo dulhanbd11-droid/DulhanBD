@@ -77,6 +77,7 @@ interface DataContextType {
   loadingProducts: boolean;
   loadingSettings: boolean;
   getProductById: (id: string) => any;
+  getProductBySlugOrId: (slugOrId: string) => any;
   getLandingPageBySlug: (slug: string) => LandingPageData | undefined;
   refreshProducts: () => Promise<void>;
 }
@@ -317,6 +318,24 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [products]
   );
 
+  const getProductBySlugOrId = useCallback(
+    (slugOrId: string) => {
+      if (!slugOrId) return undefined;
+      const trimmed = slugOrId.trim();
+      const lower = trimmed.toLowerCase();
+      return (
+        products.find((p) => typeof p.slug === 'string' && p.slug.toLowerCase() === lower) ||
+        products.find(
+          (p) =>
+            Array.isArray(p.legacySlugs) &&
+            p.legacySlugs.some((ls: any) => typeof ls === 'string' && ls.toLowerCase() === lower)
+        ) ||
+        products.find((p) => p.id === trimmed)
+      );
+    },
+    [products]
+  );
+
   const getLandingPageBySlug = useCallback(
     (slug: string) => {
       return landingPages.find((lp) => lp.slug.toLowerCase() === slug.toLowerCase());
@@ -343,6 +362,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loadingProducts,
         loadingSettings,
         getProductById,
+        getProductBySlugOrId,
         getLandingPageBySlug,
         refreshProducts,
       }}

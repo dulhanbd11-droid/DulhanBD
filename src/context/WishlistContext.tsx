@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 
 export interface WishlistItem {
   id: string;
+  slug?: string;
   name: string;
   price: number;
   originalPrice?: number;

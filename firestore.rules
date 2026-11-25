@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Global default deny catch-all
+    // Default deny catch-all
     match /{document=**} {
       allow read, write: if false;
     }
@@ -11,88 +11,123 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPhone(phone) {
+      return phone is string && phone.size() == 11 && phone.matches('^01[3-9][0-9]{8}$');
+    }
+
     function isOwner(userId) {
       return signedIn() && request.auth.uid == userId;
     }
 
-    function isVerifiedAdminEmail() {
-      return signedIn() &&
-        'email' in request.auth.token &&
-        request.auth.token.email_verified == true &&
-        (request.auth.token.email == 'dulhanbd11@gmail.com' ||
-         request.auth.token.email == 'abirmohsin02@gmail.com');
+    function isAdmin() {
+      return signedIn() && (
+        ((request.auth.token.email == 'dulhanbd11@gmail.com' || request.auth.token.email == 'abirmohsin02@gmail.com') && request.auth.token.email_verified == true) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
     }
 
-    function isAdmin() {
-      return isVerifiedAdminEmail() ||
-        (signedIn() &&
-         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin');
+    function isValidOrderCreate(data) {
+      return data.keys().hasAll([
+        'userId', 'customerName', 'customerPhone', 'customerAddress',
+        'items', 'totalAmount', 'deliveryCharge', 'paymentMethod', 'status', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId', 'customerName', 'customerPhone', 'customerAddress', 'note',
+        'items', 'totalAmount', 'deliveryCharge', 'paymentMethod', 'trxId',
+        'trackingNumber', 'status', 'createdAt', 'antiFakeVerified'
+      ]) &&
+      data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+      ((!signedIn() && data.userId == 'guest') || (signedIn() && (data.userId == request.auth.uid || data.userId == 'guest'))) &&
+      data.customerName is string && data.customerName.size() >= 3 && data.customerName.size() <= 100 &&
+      isValidPhone(data.customerPhone) &&
+      (!exists(/databases/$(database)/documents/settings/blocked_phones) ||
+       !('phones' in get(/databases/$(database)/documents/settings/blocked_phones).data) ||
+       !(data.customerPhone in get(/databases/$(database)/documents/settings/blocked_phones).data.phones)) &&
+      data.customerAddress is string && data.customerAddress.size() >= 10 && data.customerAddress.size() <= 500 &&
+      (!('note' in data) || (data.note is string && data.note.size() <= 500)) &&
+      data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
+      data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 1000000 &&
+      data.deliveryCharge is number && data.deliveryCharge >= 0 && data.deliveryCharge <= 5000 &&
+      data.paymentMethod in ['bkash', 'cod'] &&
+      (data.paymentMethod != 'bkash' || ('trxId' in data && data.trxId is string && data.trxId.size() >= 8 && data.trxId.size() <= 20)) &&
+      (!('trxId' in data) || (data.trxId is string && data.trxId.size() <= 20)) &&
+      (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() <= 100)) &&
+      (!('antiFakeVerified' in data) || data.antiFakeVerified is bool) &&
+      data.status == 'pending' &&
+      data.createdAt == request.time;
+    }
+
+    function isValidBlockedPhone(data, phone) {
+      return data.keys().hasAll(['phone', 'createdAt']) &&
+      data.keys().hasOnly(['phone', 'reason', 'orderId', 'blockedBy', 'createdAt']) &&
+      isValidPhone(data.phone) &&
+      data.phone == phone &&
+      (!('reason' in data) || (data.reason is string && data.reason.size() <= 200)) &&
+      (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 128)) &&
+      (!('blockedBy' in data) || (data.blockedBy is string && data.blockedBy.size() <= 128)) &&
+      data.createdAt is timestamp;
     }
 
     // Users collection
     match /users/{userId} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow create: if isOwner(userId) &&
-        (!('role' in request.resource.data) ||
-         request.resource.data.role == 'customer' ||
-         (request.resource.data.role == 'admin' && isVerifiedAdminEmail()));
-      allow update: if isAdmin() || (isOwner(userId) &&
-        (!('role' in request.resource.data) || request.resource.data.role == resource.data.role));
+      allow read: if signedIn() && (isOwner(userId) || isAdmin());
+      allow create: if signedIn() && request.auth.uid == userId &&
+        (!('role' in request.resource.data) || request.resource.data.role == 'customer' ||
+         ((request.auth.token.email == 'dulhanbd11@gmail.com' || request.auth.token.email == 'abirmohsin02@gmail.com') && request.auth.token.email_verified == true));
+      allow update: if signedIn() && (
+        isAdmin() ||
+        (isOwner(userId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role']))
+      );
       allow delete: if isAdmin();
     }
 
-    // Categories collection (public read, admin write)
-    match /categories/{categoryId} {
-      allow read: if true;
-      allow write: if isAdmin();
-    }
-
-    // Products collection (public read, admin write)
+    // Products collection
     match /products/{productId} {
       allow read: if true;
       allow write: if isAdmin();
     }
 
-    // Dedicated Ad Landing Pages collection (public read, admin write)
-    match /landing_pages/{pageId} {
-      allow read: if true;
-      allow write: if isAdmin();
-    }
-
-    // Orders collection (guest & user create, tracking read, admin management)
+    // Orders collection
     match /orders/{orderId} {
       allow read: if true;
-      allow create: if request.resource.data.customerName is string &&
-        request.resource.data.customerName.size() > 0 &&
-        request.resource.data.customerName.size() <= 200 &&
-        request.resource.data.customerPhone is string &&
-        request.resource.data.customerPhone.size() >= 6 &&
-        request.resource.data.customerPhone.size() <= 30 &&
-        request.resource.data.totalAmount is number &&
-        request.resource.data.totalAmount >= 0 &&
-        request.resource.data.status == 'pending';
-      allow update: if isAdmin() || (signedIn() && (
+      allow create: if isValidId(orderId) && isValidOrderCreate(request.resource.data);
+      allow update: if (
+        isAdmin() &&
+        request.resource.data.status in ['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled', 'fake']
+      ) || (
+        signedIn() &&
         resource.data.userId == request.auth.uid &&
         resource.data.status == 'pending' &&
-        request.resource.data.status == 'cancelled'
-      ));
+        request.resource.data.status == 'cancelled' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+      );
       allow delete: if isAdmin();
+    }
+
+    // Blocked phone numbers collection (Anti-fake order blacklist)
+    match /blocked_phones/{phone} {
+      allow get: if isValidPhone(phone);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidPhone(phone) && isValidBlockedPhone(request.resource.data, phone);
+      allow delete: if isAdmin() && isValidPhone(phone);
     }
 
     // Testimonials collection
     match /testimonials/{testimonialId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create: if isValidId(testimonialId);
+      allow update, delete: if isAdmin();
     }
 
     // Product reviews collection
     match /product_reviews/{reviewId} {
       allow read: if true;
-      allow create: if signedIn() && request.resource.data.userId == request.auth.uid &&
-        request.resource.data.text is string && request.resource.data.text.size() > 0 &&
-        request.resource.data.text.size() <= 2000 &&
-        request.resource.data.rating is number && request.resource.data.rating >= 1 && request.resource.data.rating <= 5;
+      allow create: if signedIn() && isValidId(reviewId) && request.resource.data.userId == request.auth.uid;
       allow update, delete: if isAdmin();
     }
 
@@ -102,11 +137,27 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Categories collection
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Landing pages collection
+    match /landing_pages/{pageId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
     // Newsletter subscribers collection
     match /newsletter_subscribers/{subId} {
-      allow create: if request.resource.data.email is string &&
-        request.resource.data.email.size() > 3 &&
-        request.resource.data.email.size() <= 150;
+      allow create: if isValidId(subId) &&
+        request.resource.data.keys().hasAll(['email', 'createdAt']) &&
+        request.resource.data.keys().hasOnly(['email', 'createdAt']) &&
+        request.resource.data.email is string &&
+        request.resource.data.email.size() >= 5 &&
+        request.resource.data.email.size() <= 150 &&
+        request.resource.data.createdAt == request.time;
       allow read, update, delete: if isAdmin();
     }
 
@@ -118,8 +169,8 @@ service cloud.firestore {
 
     // Test collection for testConnection()
     match /test/{testId} {
-      allow read: if true;
-      allow write: if isAdmin();
+      allow read: if isValidId(testId);
+      allow write: if false;
     }
   }
 }
