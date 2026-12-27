@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import { Upload, Link as LinkIcon, X, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { formatImageUrl } from '../../utils/formatImage';
-import { parseJsonResponse } from '../../utils/apiResponse';
+import { parseJsonResponse, isBackendApiMarkedStatic } from '../../utils/apiResponse';
 
 interface ImageUploaderProps {
   value: string;
@@ -74,24 +74,26 @@ export default function ImageUploader({
         reader.readAsDataURL(file);
       });
 
-      try {
-        const res = await fetch('/api/upload', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({ image: dataUrl, name: file.name }),
-        });
+      if (!isBackendApiMarkedStatic()) {
+        try {
+          const res = await fetch('/api/upload', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({ image: dataUrl, name: file.name }),
+          });
 
-        const parsed = await parseJsonResponse<{ url?: string; fallback?: string }>(res, 'POST /api/upload');
-        if (parsed.ok && parsed.data?.url) {
-          onChange(parsed.data.url);
-          setUploading(false);
-          return;
+          const parsed = await parseJsonResponse<{ url?: string; fallback?: string }>(res, 'POST /api/upload');
+          if (parsed.ok && parsed.data?.url) {
+            onChange(parsed.data.url);
+            setUploading(false);
+            return;
+          }
+        } catch (err) {
+          console.warn('Server upload failed, using optimized Data URL fallback:', err);
         }
-      } catch (err) {
-        console.warn('Server upload failed, using optimized Data URL fallback:', err);
       }
 
       onChange(dataUrl);

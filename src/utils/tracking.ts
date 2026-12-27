@@ -1,4 +1,4 @@
-import { parseJsonResponse } from './apiResponse';
+import { parseJsonResponse, isBackendApiMarkedStatic } from './apiResponse';
 
 export interface TrackingUserData {
   phone?: string;
@@ -51,6 +51,8 @@ export const trackPixelEvent = (
       console.warn('fbq track error:', err);
     }
   }
+
+  if (isBackendApiMarkedStatic()) return;
 
   const fbp = getCookie('_fbp');
   const fbc = getFbcFromUrlOrCookie();

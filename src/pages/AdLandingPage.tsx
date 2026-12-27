@@ -41,7 +41,7 @@ import {
   validateCustomerAddress,
   validateBkashTrxId,
 } from '../utils/orderValidation';
-import { parseJsonResponse } from '../utils/apiResponse';
+import { parseJsonResponse, isBackendApiMarkedStatic } from '../utils/apiResponse';
 
 const LAST_ORDER_STORAGE_KEY = 'dulhanbd_last_order_guard';
 
@@ -76,12 +76,28 @@ export default function AdLandingPage() {
   const [challengeQuestion, setChallengeQuestion] = useState('');
   const [captchaAnswer, setCaptchaAnswer] = useState('');
   const [loadingChallenge, setLoadingChallenge] = useState(false);
+  const [localChallengeAnswer, setLocalChallengeAnswer] = useState<number | null>(null);
 
   const checkoutSectionRef = useRef<HTMLDivElement | null>(null);
   const trackedViewRef = useRef<string | null>(null);
   const trackedInitiateRef = useRef<boolean>(false);
 
+  const generateLocalChallenge = () => {
+    const a = Math.floor(Math.random() * 9) + 1;
+    const b = Math.floor(Math.random() * 9) + 1;
+    const toBn = (n: number) =>
+      String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)] ?? d);
+    setChallengeId('');
+    setLocalChallengeAnswer(a + b);
+    setChallengeQuestion(`${toBn(a)} + ${toBn(b)} = ?`);
+    setCaptchaAnswer('');
+  };
+
   const fetchChallenge = async () => {
+    if (isBackendApiMarkedStatic()) {
+      generateLocalChallenge();
+      return;
+    }
     setLoadingChallenge(true);
     try {
       const res = await fetch('/api/anti-fake/challenge', {
@@ -92,7 +108,10 @@ export default function AdLandingPage() {
         challengeId?: string;
         question?: string;
       }>(res, 'GET /api/anti-fake/challenge');
-      if (parsed.ok && parsed.data) {
+      if (parsed.isStaticSpaFallback) {
+        generateLocalChallenge();
+      } else if (parsed.ok && parsed.data) {
+        setLocalChallengeAnswer(null);
         setChallengeId(parsed.data.challengeId || '');
         setChallengeQuestion(parsed.data.question || '');
         setCaptchaAnswer('');
@@ -318,8 +337,14 @@ export default function AdLandingPage() {
     const cooldownMinutes = Math.max(1, Number(siteSettings.orderCooldownMinutes ?? 10));
     const maxPendingOrders = Math.max(1, Number(siteSettings.maxPendingOrdersPerPhone ?? 2));
 
-    if (requireCaptcha && !normalizeDigitsOnly(captchaAnswer)) {
-      return showFormError('নিরাপত্তা যাচাইয়ের উত্তর লিখুন');
+    if (requireCaptcha) {
+      const cleanAnswer = normalizeDigitsOnly(captchaAnswer);
+      if (!cleanAnswer) {
+        return showFormError('নিরাপত্তা যাচাইয়ের উত্তর লিখুন');
+      }
+      if (localChallengeAnswer !== null && Number(cleanAnswer) !== localChallengeAnswer) {
+        return showFormError('নিরাপত্তা যাচাইয়ের উত্তর সঠিক নয়। সঠিক যোগফল লিখুন।');
+      }
     }
 
     setSubmittingOrder(true);
@@ -347,15 +372,16 @@ export default function AdLandingPage() {
         }
       }
 
-      // 2. Check Firestore blocked_phones blacklist
+      // 2. Check Firestore blocked_phones blacklist (both settings map and individual doc)
       try {
-        const blockedDoc = await getDoc(doc(db, 'settings', 'blocked_phones'));
-        if (blockedDoc.exists()) {
-          const phonesMap = blockedDoc.data()?.phones || {};
-          if (phonesMap[cleanPhone]) {
-            setSubmittingOrder(false);
-            return showFormError('দুঃখিত, এই মোবাইল নম্বরটি থেকে অর্ডার করা সাময়িকভাবে বন্ধ রয়েছে।');
-          }
+        const [blockedDoc, blockedPhoneDoc] = await Promise.all([
+          getDoc(doc(db, 'settings', 'blocked_phones')),
+          getDoc(doc(db, 'blocked_phones', cleanPhone)),
+        ]);
+        const phonesMap = blockedDoc.exists() ? blockedDoc.data()?.phones || {} : {};
+        if (phonesMap[cleanPhone] || blockedPhoneDoc.exists()) {
+          setSubmittingOrder(false);
+          return showFormError('দুঃখিত, এই মোবাইল নম্বরটি থেকে অর্ডার করা সাময়িকভাবে বন্ধ রয়েছে।');
         }
       } catch (err) {
         console.error('Blocked phone check warning:', err);
@@ -403,49 +429,57 @@ export default function AdLandingPage() {
         }
       }
 
-      // 4. Server-side Anti-Fake verification
+      // 4. Server-side Anti-Fake verification (with automatic Firestore-Rules fallback on static Firebase Hosting)
       let orderToken = '';
-      try {
-        const verifyRes = await fetch('/api/anti-fake/verify-order', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            customerName: name.trim(),
-            customerPhone: cleanPhone,
-            customerAddress: address.trim(),
-            paymentMethod,
-            trxId: paymentMethod === 'bkash' ? cleanTrxId : '',
-            honeypot,
-            challengeId,
-            captchaAnswer: normalizeDigitsOnly(captchaAnswer),
-          }),
-        });
-        const parsed = await parseJsonResponse<{
-          allowed?: boolean;
-          orderToken?: string;
-          refreshChallenge?: boolean;
-          error?: string;
-        }>(verifyRes, 'POST /api/anti-fake/verify-order');
+      let verifiedByServer = false;
+      if (!isBackendApiMarkedStatic()) {
+        try {
+          const verifyRes = await fetch('/api/anti-fake/verify-order', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              customerName: name.trim(),
+              customerPhone: cleanPhone,
+              customerAddress: address.trim(),
+              paymentMethod,
+              trxId: paymentMethod === 'bkash' ? cleanTrxId : '',
+              honeypot,
+              challengeId,
+              captchaAnswer: normalizeDigitsOnly(captchaAnswer),
+            }),
+          });
+          const parsed = await parseJsonResponse<{
+            allowed?: boolean;
+            orderToken?: string;
+            refreshChallenge?: boolean;
+            error?: string;
+          }>(verifyRes, 'POST /api/anti-fake/verify-order');
 
-        if (!parsed.isJson) {
-          setSubmittingOrder(false);
-          return showFormError(parsed.error || 'সার্ভার ভেরিফিকেশন API থেকে JSON রেসপন্স পাওয়া যায়নি।');
-        }
-        if (!parsed.ok || !parsed.data?.allowed) {
-          if (parsed.data?.refreshChallenge) {
-            fetchChallenge();
+          if (parsed.isStaticSpaFallback) {
+            // Static Firebase Hosting (no Node/Express backend running):
+            // Proceed using strict client validations + Firestore blacklist/duplicate checks + Firestore Security Rules.
+            verifiedByServer = false;
+          } else if (!parsed.isJson) {
+            setSubmittingOrder(false);
+            return showFormError(parsed.error || 'সার্ভার ভেরিফিকেশন API থেকে JSON রেসপন্স পাওয়া যায়নি।');
+          } else if (!parsed.ok || !parsed.data?.allowed) {
+            if (parsed.data?.refreshChallenge) {
+              fetchChallenge();
+            }
+            setSubmittingOrder(false);
+            return showFormError(parsed.error || parsed.data?.error || 'অর্ডার যাচাই সফল হয়নি।');
+          } else {
+            orderToken = parsed.data.orderToken || '';
+            verifiedByServer = true;
           }
+        } catch (verifyErr) {
+          console.error('Server verification network error:', verifyErr);
           setSubmittingOrder(false);
-          return showFormError(parsed.error || parsed.data?.error || 'অর্ডার যাচাই সফল হয়নি।');
+          return showFormError('সার্ভারের সাথে সংযোগ করা যাচ্ছে না। অনুগ্রহ করে আবার চেষ্টা করুন।');
         }
-        orderToken = parsed.data.orderToken || '';
-      } catch (verifyErr) {
-        console.error('Server verification network error:', verifyErr);
-        setSubmittingOrder(false);
-        return showFormError('সার্ভারের সাথে সংযোগ করা যাচ্ছে না। অনুগ্রহ করে আবার চেষ্টা করুন।');
       }
 
       let authorId = 'guest';
@@ -477,13 +511,13 @@ export default function AdLandingPage() {
         paymentMethod,
         trxId: paymentMethod === 'bkash' ? cleanTrxId : '',
         status: 'pending',
-        antiFakeVerified: true,
+        antiFakeVerified: verifiedByServer,
         createdAt: serverTimestamp(),
       };
 
       const docRef = await addDoc(collection(db, 'orders'), orderPayload);
 
-      if (orderToken) {
+      if (orderToken && !isBackendApiMarkedStatic()) {
         fetch('/api/anti-fake/record-order', {
           method: 'POST',
           headers: {
