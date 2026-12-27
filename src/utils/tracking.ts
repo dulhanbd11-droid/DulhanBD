@@ -1,3 +1,5 @@
+import { parseJsonResponse } from './apiResponse';
+
 export interface TrackingUserData {
   phone?: string;
   email?: string;
@@ -57,6 +59,7 @@ export const trackPixelEvent = (
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      Accept: 'application/json',
     },
     body: JSON.stringify({
       eventName,
@@ -67,7 +70,9 @@ export const trackPixelEvent = (
       fbc,
       sourceUrl: window.location.href,
     }),
-  }).catch((err) => {
-    console.warn('CAPI dispatch warning:', err);
-  });
+  })
+    .then((res) => parseJsonResponse(res, 'POST /api/capi'))
+    .catch((err) => {
+      console.warn('CAPI dispatch warning:', err);
+    });
 };

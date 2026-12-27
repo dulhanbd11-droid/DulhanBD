@@ -41,6 +41,7 @@ import {
   validateCustomerAddress,
   validateBkashTrxId,
 } from '../utils/orderValidation';
+import { parseJsonResponse } from '../utils/apiResponse';
 
 const LAST_ORDER_STORAGE_KEY = 'dulhanbd_last_order_guard';
 
@@ -83,11 +84,17 @@ export default function AdLandingPage() {
   const fetchChallenge = async () => {
     setLoadingChallenge(true);
     try {
-      const res = await fetch('/api/anti-fake/challenge', { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        setChallengeId(data.challengeId || '');
-        setChallengeQuestion(data.question || '');
+      const res = await fetch('/api/anti-fake/challenge', {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      const parsed = await parseJsonResponse<{
+        challengeId?: string;
+        question?: string;
+      }>(res, 'GET /api/anti-fake/challenge');
+      if (parsed.ok && parsed.data) {
+        setChallengeId(parsed.data.challengeId || '');
+        setChallengeQuestion(parsed.data.question || '');
         setCaptchaAnswer('');
       }
     } catch (e) {
@@ -401,7 +408,10 @@ export default function AdLandingPage() {
       try {
         const verifyRes = await fetch('/api/anti-fake/verify-order', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
           body: JSON.stringify({
             customerName: name.trim(),
             customerPhone: cleanPhone,
@@ -413,17 +423,27 @@ export default function AdLandingPage() {
             captchaAnswer: normalizeDigitsOnly(captchaAnswer),
           }),
         });
-        const verifyData = await verifyRes.json();
-        if (!verifyRes.ok || !verifyData.allowed) {
-          if (verifyData.refreshChallenge) {
+        const parsed = await parseJsonResponse<{
+          allowed?: boolean;
+          orderToken?: string;
+          refreshChallenge?: boolean;
+          error?: string;
+        }>(verifyRes, 'POST /api/anti-fake/verify-order');
+
+        if (!parsed.isJson) {
+          setSubmittingOrder(false);
+          return showFormError(parsed.error || 'সার্ভার ভেরিফিকেশন API থেকে JSON রেসপন্স পাওয়া যায়নি।');
+        }
+        if (!parsed.ok || !parsed.data?.allowed) {
+          if (parsed.data?.refreshChallenge) {
             fetchChallenge();
           }
           setSubmittingOrder(false);
-          return showFormError(verifyData.error || 'অর্ডার যাচাই সফল হয়নি।');
+          return showFormError(parsed.error || parsed.data?.error || 'অর্ডার যাচাই সফল হয়নি।');
         }
-        orderToken = verifyData.orderToken || '';
+        orderToken = parsed.data.orderToken || '';
       } catch (verifyErr) {
-        console.error('Server verification error:', verifyErr);
+        console.error('Server verification network error:', verifyErr);
         setSubmittingOrder(false);
         return showFormError('সার্ভারের সাথে সংযোগ করা যাচ্ছে না। অনুগ্রহ করে আবার চেষ্টা করুন।');
       }
@@ -466,9 +486,16 @@ export default function AdLandingPage() {
       if (orderToken) {
         fetch('/api/anti-fake/record-order', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
           body: JSON.stringify({ orderToken, customerPhone: cleanPhone }),
-        }).catch(() => {});
+        })
+          .then((res) => parseJsonResponse(res, 'POST /api/anti-fake/record-order'))
+          .catch((err) => {
+            console.warn('Anti-fake record-order warning:', err);
+          });
       }
 
       try {

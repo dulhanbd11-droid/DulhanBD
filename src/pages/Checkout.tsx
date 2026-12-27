@@ -16,6 +16,7 @@ import {
   validateCustomerAddress,
   validateBkashTrxId,
 } from '../utils/orderValidation';
+import { parseJsonResponse } from '../utils/apiResponse';
 
 const LAST_ORDER_STORAGE_KEY = 'dulhanbd_last_order_guard';
 
@@ -223,7 +224,10 @@ export default function Checkout() {
       try {
         const verifyRes = await fetch('/api/anti-fake/verify-order', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
           body: JSON.stringify({
             customerName: name.trim(),
             customerPhone: cleanPhone,
@@ -233,14 +237,23 @@ export default function Checkout() {
             honeypot,
           }),
         });
-        const verifyData = await verifyRes.json();
-        if (!verifyRes.ok || !verifyData.allowed) {
+        const parsed = await parseJsonResponse<{
+          allowed?: boolean;
+          orderToken?: string;
+          error?: string;
+        }>(verifyRes, 'POST /api/anti-fake/verify-order');
+
+        if (!parsed.isJson) {
           setLoading(false);
-          return showError(verifyData.error || 'অর্ডার যাচাই সফল হয়নি।');
+          return showError(parsed.error || 'সার্ভার ভেরিফিকেশন API থেকে JSON রেসপন্স পাওয়া যায়নি।');
         }
-        orderToken = verifyData.orderToken || '';
+        if (!parsed.ok || !parsed.data?.allowed) {
+          setLoading(false);
+          return showError(parsed.error || parsed.data?.error || 'অর্ডার যাচাই সফল হয়নি।');
+        }
+        orderToken = parsed.data.orderToken || '';
       } catch (verifyErr) {
-        console.error('Server verification error:', verifyErr);
+        console.error('Server verification network error:', verifyErr);
         setLoading(false);
         return showError('সার্ভারের সাথে সংযোগ করা যাচ্ছে না। অনুগ্রহ করে আবার চেষ্টা করুন।');
       }
@@ -283,9 +296,16 @@ export default function Checkout() {
       if (orderToken) {
         fetch('/api/anti-fake/record-order', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
           body: JSON.stringify({ orderToken, customerPhone: cleanPhone }),
-        }).catch(() => {});
+        })
+          .then((res) => parseJsonResponse(res, 'POST /api/anti-fake/record-order'))
+          .catch((err) => {
+            console.warn('Anti-fake record-order warning:', err);
+          });
       }
 
       try {

@@ -99,14 +99,23 @@ async function getSiteSettings() {
 
 async function isPhoneBlockedInFirestore(phone: string): Promise<boolean> {
   try {
-    const res = await fetch(`${FIRESTORE_BASE_URL}/settings/blocked_phones`);
-    if (res.ok) {
-      const data: any = await res.json();
+    const [settingsRes, docRes] = await Promise.all([
+      fetch(`${FIRESTORE_BASE_URL}/settings/blocked_phones`),
+      fetch(`${FIRESTORE_BASE_URL}/blocked_phones/${encodeURIComponent(phone)}`),
+    ]);
+
+    if (settingsRes.ok) {
+      const data: any = await settingsRes.json();
       const blockedMap = data?.fields?.phones?.mapValue?.fields;
       if (blockedMap && blockedMap[phone]) {
         return true;
       }
     }
+
+    if (docRes.ok) {
+      return true;
+    }
+
     return false;
   } catch (e) {
     console.error('Error checking blocked phone:', e);
@@ -198,10 +207,48 @@ async function startServer() {
   const PORT = process.env.PORT || 3000;
   const isProd = process.env.NODE_ENV === 'production';
 
-  app.use(express.json());
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
+  // Ensure all /api responses declare JSON content-type and are never cached unexpectedly
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    next();
+  });
+
+  app.use(express.json({ limit: '100kb' }));
+
+  // Convert malformed JSON body or payload-too-large errors on /api into clean JSON
+  app.use('/api', (err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!err) return next();
+    if (err.type === 'entity.parse.failed' || (err instanceof SyntaxError && 'body' in err)) {
+      return res.status(400).json({
+        allowed: false,
+        error: 'অবৈধ JSON রিকোয়েস্ট পাঠানো হয়েছে।',
+      });
+    }
+    if (err.type === 'entity.too.large') {
+      return res.status(413).json({
+        allowed: false,
+        error: 'রিকোয়েস্ট ডেটার আকার অনুমোদিত সীমার চেয়ে বড়।',
+      });
+    }
+    console.error('API middleware error:', err);
+    return res.status(500).json({
+      allowed: false,
+      error: 'সার্ভারে অপ্রত্যাশিত সমস্যা হয়েছে।',
+    });
+  });
 
   app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      status: 'ok',
+      api: 'ready',
+      firebaseProjectId: FIREBASE_PROJECT_ID,
+      databaseId: FIRESTORE_DB_ID,
+    });
   });
 
   app.get('/api/anti-fake/challenge', (req, res) => {
@@ -414,11 +461,14 @@ async function startServer() {
 
   app.post('/api/capi', async (req, res) => {
     try {
-      const { eventName, data, sourceUrl } = req.body;
+      const { eventName, data, sourceUrl } = req.body || {};
+      if (!eventName || typeof eventName !== 'string') {
+        return res.status(400).json({ success: false, error: 'Missing eventName' });
+      }
       const settings = await getSiteSettings();
 
       if (!settings.pixelId || !settings.capiToken) {
-        return res.status(400).json({ error: 'CAPI not configured' });
+        return res.status(400).json({ success: false, error: 'CAPI not configured' });
       }
 
       const clientIpAddress = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
@@ -427,23 +477,19 @@ async function startServer() {
       const currentTimestamp = Math.floor(Date.now() / 1000);
       
       // Compute standard hashed data points if possible
-      let user_data: any = {
-        client_ip_address: typeof clientIpAddress === 'string' ? clientIpAddress.split(',')[0] : clientIpAddress,
+      const user_data: any = {
+        client_ip_address: typeof clientIpAddress === 'string' ? clientIpAddress.split(',')[0].trim() : clientIpAddress,
         client_user_agent: clientUserAgent,
       };
-
-      // Facebook requires fbp / fbc cookies. For a basic implementation, we just send what we have.
-      // If we had fbp from cookie:
-      // const cookies = req.headers.cookie; ... parse ...
       
       const custom_data: any = {};
-      if (data?.value) custom_data.value = data.value;
+      if (data?.value !== undefined) custom_data.value = data.value;
       if (data?.currency) custom_data.currency = data.currency;
       if (data?.content_name) custom_data.content_name = data.content_name;
       if (data?.content_ids) custom_data.content_ids = data.content_ids;
       if (data?.content_type) custom_data.content_type = data.content_type;
       if (data?.contents) custom_data.contents = data.contents;
-      if (data?.num_items) custom_data.num_items = data.num_items;
+      if (data?.num_items !== undefined) custom_data.num_items = data.num_items;
 
       const eventPayload = {
         data: [
@@ -458,7 +504,7 @@ async function startServer() {
         ]
       };
 
-      const capiUrl = `https://graph.facebook.com/v19.0/${settings.pixelId}/events?access_token=${settings.capiToken}`;
+      const capiUrl = `https://graph.facebook.com/v19.0/${encodeURIComponent(settings.pixelId)}/events?access_token=${encodeURIComponent(settings.capiToken)}`;
       
       const fbRes = await fetch(capiUrl, {
         method: 'POST',
@@ -466,12 +512,73 @@ async function startServer() {
         body: JSON.stringify(eventPayload),
       });
 
-      const fbData = await fbRes.json();
+      const fbContentType = (fbRes.headers.get('content-type') || '').toLowerCase();
+      const fbRaw = await fbRes.text();
+      let fbData: any = null;
+      if (fbContentType.includes('application/json')) {
+        try {
+          fbData = JSON.parse(fbRaw);
+        } catch {
+          fbData = { rawError: 'Invalid JSON from Facebook Graph API' };
+        }
+      } else {
+        fbData = { status: fbRes.status, rawError: 'Non-JSON response from Facebook Graph API' };
+      }
+
+      if (!fbRes.ok) {
+        return res.status(502).json({ success: false, error: 'Facebook CAPI request failed', fbData });
+      }
       res.json({ success: true, fbData });
     } catch (e: any) {
       console.error('CAPI Server Error:', e);
-      res.status(500).json({ error: e.message });
+      res.status(500).json({ success: false, error: 'CAPI dispatch error' });
     }
+  });
+
+  // Explicit JSON fallback for /api/upload so ImageUploader never gets HTML or empty 404
+  app.post('/api/upload', (req, res) => {
+    res.status(501).json({
+      uploaded: false,
+      fallback: 'data-url',
+      error: 'Direct server file storage is not enabled; using optimized Data URL.',
+    });
+  });
+
+  // Explicit 405 Method Not Allowed responses for known API routes
+  const apiMethods: Record<string, string> = {
+    '/api/health': 'GET',
+    '/api/anti-fake/challenge': 'GET',
+    '/api/anti-fake/verify-order': 'POST',
+    '/api/anti-fake/record-order': 'POST',
+    '/api/capi': 'POST',
+    '/api/upload': 'POST',
+  };
+  for (const [routePath, allowedMethod] of Object.entries(apiMethods)) {
+    app.all(routePath, (req, res) => {
+      res.setHeader('Allow', allowedMethod);
+      res.status(405).json({
+        allowed: false,
+        error: `Method ${req.method} not allowed on ${routePath}. Expected ${allowedMethod}.`,
+      });
+    });
+  }
+
+  // Catch-all JSON 404 for unknown /api/* requests so Vite/SPA HTML fallback never intercepts them
+  app.use('/api', (req, res) => {
+    res.status(404).json({
+      allowed: false,
+      error: `API endpoint not found: ${req.method} ${req.originalUrl}`,
+    });
+  });
+
+  // Final JSON error handler for /api/* routes (never emit Express HTML stack traces)
+  app.use('/api', (err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('Unhandled /api error:', err);
+    if (res.headersSent) return;
+    res.status(500).json({
+      allowed: false,
+      error: 'সার্ভার এরর হয়েছে। অনুগ্রহ করে পরে আবার চেষ্টা করুন।',
+    });
   });
 
   app.get('/sitemap.xml', async (req, res) => {
@@ -560,10 +667,16 @@ Sitemap: https://dulhanbd.com/sitemap.xml`;
     app.use(express.static(distPath, { index: false })); // Disable default index mapping
   }
 
-  // Intercept all routes to serve index.html with potentially injected meta tags
+  // Intercept all non-API routes to serve index.html with potentially injected meta tags
   app.get('*all', async (req, res) => {
     try {
       const url = req.originalUrl;
+      if (url === '/api' || url.startsWith('/api/') || url.startsWith('/api?')) {
+        return res.status(404).set({ 'Content-Type': 'application/json; charset=utf-8' }).json({
+          allowed: false,
+          error: `API endpoint not found: ${req.method} ${url}`,
+        });
+      }
       
       let template = '';
       if (!isProd) {
@@ -656,22 +769,26 @@ Sitemap: https://dulhanbd.com/sitemap.xml`;
       
       template = template.replace('</head>', `${metaTags}\n</head>`);
       
-      // Inject Google Tag Manager server-side if configured
-      if (siteSettings.gtmId) {
+      // Inject Google Tag Manager server-side if configured with a valid GTM ID
+      const safeGtmId =
+        typeof siteSettings.gtmId === 'string' && /^GTM-[A-Z0-9-]+$/i.test(siteSettings.gtmId.trim())
+          ? siteSettings.gtmId.trim()
+          : '';
+      if (safeGtmId) {
         const gtmScript = `
         <!-- Google Tag Manager -->
         <script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
         new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
         j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
         'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
-        })(window,document,'script','dataLayer','${siteSettings.gtmId}');</script>
+        })(window,document,'script','dataLayer','${safeGtmId}');</script>
         <!-- End Google Tag Manager -->
         `;
         template = template.replace('<head>', `<head>${gtmScript}`);
 
         const gtmNoscript = `
         <!-- Google Tag Manager (noscript) -->
-        <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=${siteSettings.gtmId}"
+        <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=${safeGtmId}"
         height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <!-- End Google Tag Manager (noscript) -->
         `;
