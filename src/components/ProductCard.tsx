@@ -58,18 +58,25 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, compact = fal
     });
   };
 
-  const handleQuickAdd = (e: React.MouseEvent) => {
+  const handleOrderNow = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     if (outOfStock) return;
-    addToCart({
-      id: product.id,
-      name: product.name,
-      price,
-      image: product.image,
-      freeDelivery: product.freeDelivery || false,
-      customBkashDiscount: product.customBkashDiscount || 0,
-    });
+    if (!inCart) {
+      addToCart(
+        {
+          id: product.id,
+          name: product.name,
+          price,
+          image: product.image,
+          freeDelivery: product.freeDelivery || false,
+          customBkashDiscount: product.customBkashDiscount || 0,
+        },
+        1,
+        true
+      );
+    }
+    navigate('/checkout');
   };
 
   return (
@@ -175,14 +182,6 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, compact = fal
           >
             স্টক শেষ
           </button>
-        ) : inCart ? (
-          <button
-            type="button"
-            onClick={() => navigate('/checkout')}
-            className="w-full py-2 px-3 rounded-md text-xs sm:text-sm font-semibold bg-brand hover:bg-brand-hover text-white transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
-          >
-            অর্ডার করুন <ArrowRight size={14} />
-          </button>
         ) : hasVariations ? (
           <Link
             to={productUrl}
@@ -193,10 +192,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, compact = fal
         ) : (
           <button
             type="button"
-            onClick={handleQuickAdd}
+            onClick={handleOrderNow}
             className="w-full py-2 px-3 rounded-md text-xs sm:text-sm font-semibold bg-brand hover:bg-brand-hover text-white transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
-            <ShoppingBag size={14} /> কার্টে নিন
+            অর্ডার করুন <ArrowRight size={14} />
           </button>
         )}
       </div>

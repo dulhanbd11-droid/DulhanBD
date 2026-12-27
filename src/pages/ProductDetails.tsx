@@ -382,7 +382,7 @@ export default function ProductDetails() {
   const variantOrderImage =
     resolvedVariationImage || activeImage || formatImageUrl(product.image);
 
-  const handleAddToCart = (shouldRedirect = false) => {
+  const handleOrderNow = () => {
     if (outOfStock) {
       toast.error('দুঃখিত, এই প্রোডাক্টটি বর্তমানে স্টকে নেই');
       return;
@@ -396,22 +396,23 @@ export default function ProductDetails() {
       }
     }
 
-    addToCart(
-      {
-        id: product.id,
-        name: product.name,
-        price: finalPrice,
-        image: variantOrderImage,
-        variation: variationsString,
-        freeDelivery: product.freeDelivery || false,
-        customBkashDiscount: product.customBkashDiscount || 0,
-      },
-      qty
-    );
-
-    if (shouldRedirect) {
-      navigate('/checkout');
+    if (!inCart) {
+      addToCart(
+        {
+          id: product.id,
+          name: product.name,
+          price: finalPrice,
+          image: variantOrderImage,
+          variation: variationsString,
+          freeDelivery: product.freeDelivery || false,
+          customBkashDiscount: product.customBkashDiscount || 0,
+        },
+        qty,
+        true
+      );
     }
+
+    navigate('/checkout');
   };
 
   const handleToggleWishlist = () => {
@@ -707,17 +708,10 @@ ${variationsString ? `🎨 অপশন: ${variationsString}\n` : ''}💰 মূ
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleAddToCart(false)}
-                  className="flex-1 py-2.5 px-3 rounded-md bg-accent hover:bg-accent-hover text-brand text-xs font-bold flex items-center justify-center gap-1.5"
+                  onClick={handleOrderNow}
+                  className="flex-1 py-2.5 px-4 rounded-md bg-brand hover:bg-brand-hover text-white text-sm font-bold flex items-center justify-center gap-1.5"
                 >
-                  <ShoppingBag size={15} /> কার্টে নিন
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAddToCart(true)}
-                  className="flex-1 py-2.5 px-3 rounded-md bg-brand hover:bg-brand-hover text-white text-xs font-bold flex items-center justify-center gap-1.5"
-                >
-                  অর্ডার করুন <ArrowRight size={14} />
+                  অর্ডার করুন <ArrowRight size={15} />
                 </button>
                 <button
                   type="button"
@@ -875,22 +869,13 @@ ${variationsString ? `🎨 অপশন: ${variationsString}\n` : ''}💰 মূ
                 চেকআউট পেজে যান <ArrowRight size={16} />
               </Link>
             ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => handleAddToCart(false)}
-                  className="flex-1 bg-accent hover:bg-accent-hover text-brand rounded-md font-bold text-sm flex items-center justify-center gap-2 px-5 py-3 transition-colors whitespace-nowrap"
-                >
-                  <ShoppingBag size={17} /> কার্টে যোগ করুন
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAddToCart(true)}
-                  className="flex-1 bg-brand hover:bg-brand-hover text-white rounded-md font-bold text-sm flex items-center justify-center gap-2 px-5 py-3 transition-colors whitespace-nowrap"
-                >
-                  অর্ডার করুন <ArrowRight size={16} />
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={handleOrderNow}
+                className="flex-1 bg-brand hover:bg-brand-hover text-white rounded-md font-bold text-sm flex items-center justify-center gap-2 px-6 py-3 transition-colors whitespace-nowrap"
+              >
+                অর্ডার করুন <ArrowRight size={16} />
+              </button>
             )}
 
             <button

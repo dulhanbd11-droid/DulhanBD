@@ -18,7 +18,6 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
-import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import SEO from '../components/SEO';
 import { isProductOutOfStock } from '../components/ProductCard';
@@ -49,7 +48,6 @@ export default function AdLandingPage() {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const { getLandingPageBySlug, products, siteSettings, loadingProducts } = useData();
-  const { addToCart } = useCart();
   const { user, ensureUserRecord } = useAuth();
 
   const landingPage = slug ? getLandingPageBySlug(slug) : undefined;
@@ -866,31 +864,10 @@ export default function AdLandingPage() {
                   <button
                     type="button"
                     onClick={() => scrollToOrderForm()}
-                    className="flex-1 py-3 px-5 rounded-md bg-brand hover:bg-brand-hover text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+                    className="w-full py-3 px-5 rounded-md bg-brand hover:bg-brand-hover text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
                   >
                     <span>{landingPage.ctaText || 'অর্ডার করুন (ক্যাশ অন ডেলিভারি)'}</span>
                     <ArrowRight size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      addToCart(
-                        {
-                          id: activeProduct.id,
-                          name: activeProduct.name,
-                          price: finalUnitPrice,
-                          image: resolvedVariationImage || activeImage || activeProduct.image,
-                          variation: variationsString,
-                          freeDelivery: activeProduct.freeDelivery || false,
-                          customBkashDiscount: activeProduct.customBkashDiscount || 0,
-                        },
-                        qty
-                      );
-                      navigate('/checkout');
-                    }}
-                    className="px-4 py-3 rounded-md bg-accent hover:bg-accent-hover text-brand text-xs sm:text-sm font-bold flex items-center gap-1.5"
-                  >
-                    <ShoppingBag size={15} /> কার্ট চেকআউট
                   </button>
                 </div>
               </div>

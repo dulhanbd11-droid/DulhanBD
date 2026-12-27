@@ -569,18 +569,24 @@ export const MainLayout = () => {
                             <button
                               type="button"
                               onClick={() => {
-                                addToCart({
-                                  id: item.id,
-                                  name: item.name,
-                                  price: item.price,
-                                  image: item.image,
-                                  freeDelivery: item.freeDelivery || false,
-                                  customBkashDiscount: item.customBkashDiscount || 0,
-                                });
+                                addToCart(
+                                  {
+                                    id: item.id,
+                                    name: item.name,
+                                    price: item.price,
+                                    image: item.image,
+                                    freeDelivery: item.freeDelivery || false,
+                                    customBkashDiscount: item.customBkashDiscount || 0,
+                                  },
+                                  1,
+                                  true
+                                );
+                                closeDrawer();
+                                navigate('/checkout');
                               }}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-brand text-white text-xs font-semibold hover:bg-brand-hover transition-colors"
                             >
-                              <ShoppingBag size={13} /> কার্টে যোগ করুন
+                              অর্ডার করুন
                             </button>
                           )}
                         </div>

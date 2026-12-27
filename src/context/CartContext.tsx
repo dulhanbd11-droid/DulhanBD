@@ -15,7 +15,7 @@ export interface CartItem {
 
 interface CartContextType {
   cart: CartItem[];
-  addToCart: (item: Omit<CartItem, 'qty'>, quantity?: number) => void;
+  addToCart: (item: Omit<CartItem, 'qty'>, quantity?: number, silent?: boolean) => void;
   updateQuantity: (id: string, qty: number, variation?: string) => void;
   removeFromCart: (id: string, variation?: string) => void;
   clearCart: () => void;
@@ -52,7 +52,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem('cart', JSON.stringify(cart));
   }, [cart]);
 
-  const addToCart = (item: Omit<CartItem, 'qty'>, quantity = 1) => {
+  const addToCart = (item: Omit<CartItem, 'qty'>, quantity = 1, silent = false) => {
     trackPixelEvent('AddToCart', {
       content_name: item.name,
       content_ids: [item.id],
@@ -76,7 +76,9 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return [...prev, { ...item, qty: quantity }];
     });
-    toast.success('কার্টে যোগ করা হয়েছে!');
+    if (!silent) {
+      toast.success('কার্টে যোগ করা হয়েছে!');
+    }
   };
 
   const updateQuantity = (id: string, qty: number, variation?: string) => {
